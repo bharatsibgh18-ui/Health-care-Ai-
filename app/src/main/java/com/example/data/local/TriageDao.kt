@@ -334,7 +334,7 @@ interface TriageDao {
     @Query("UPDATE user_accounts SET isCurrentlyOnline = 0, lastOnlineAt = :timestamp WHERE username = :username")
     suspend fun markUserOffline(username: String, timestamp: Long)
 
-    @Query("SELECT username, authMethod, totalOnlineSeconds, lastOnlineAt, isCurrentlyOnline FROM user_accounts ORDER BY isCurrentlyOnline DESC, lastOnlineAt DESC")
+    @Query("SELECT username, authMethod, totalOnlineSeconds, lastOnlineAt, isCurrentlyOnline, '' AS deviceId, '' AS deviceName, '' AS appVersion, 1 AS isCurrentDevice FROM user_accounts ORDER BY isCurrentlyOnline DESC, lastOnlineAt DESC")
     fun getDeveloperUserPresenceFlow(): Flow<List<DeveloperUserPresenceSummary>>
 
     // Developer-Managed Public Doctors

@@ -2,8 +2,61 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function isValidUserPresence(data) {
+      return data.keys().hasAll(['username', 'authMethod', 'totalOnlineSeconds', 'lastOnlineAt', 'isCurrentlyOnline'])
+        && !('password' in data)
+        && !('passwordHash' in data)
+        && !('passwordSalt' in data)
+        && !('phoneNumber' in data)
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 80
+        && data.authMethod is string
+        && data.authMethod.size() <= 40
+        && data.totalOnlineSeconds is number
+        && data.totalOnlineSeconds >= 0
+        && data.lastOnlineAt is number
+        && data.isCurrentlyOnline is bool
+        && (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 64))
+        && (!('deviceName' in data) || (data.deviceName is string && data.deviceName.size() <= 120))
+        && (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 32));
+    }
+
+    // Real-time cross-device user login presence (strictly non-sensitive activity metadata only)
+    match /user_presence/{presenceId} {
+      allow read: if true;
+      allow create, update: if isValidUserPresence(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Global developer-published live app controls & Public App Upgrade notifications
+    match /app_config/{configId} {
+      allow read: if true;
+      allow write: if configId == 'global'
+        && request.resource.data.keys().size() <= 40;
+    }
+
+    // Developer-managed public doctors directory
+    match /public_doctors/{doctorId} {
+      allow read: if true;
+      allow create, update: if request.resource.data.doctorName is string
+        && request.resource.data.doctorName.size() >= 1
+        && request.resource.data.doctorName.size() <= 120;
+      allow delete: if true;
+    }
+
+    // Patient cloud health backup documents
+    match /health_backups/{patientId} {
+      allow read, write: if patientId.size() >= 1 && patientId.size() <= 120;
+      match /{subcollection}/{docId} {
+        allow read, write: if subcollection in ['symptom_logs', 'step_records'];
+      }
+    }
+
+    // Default deny for any other path
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

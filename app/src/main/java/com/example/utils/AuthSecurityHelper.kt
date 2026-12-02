@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.os.Build
-import android.telephony.SmsManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -141,32 +140,12 @@ object AuthSecurityHelper {
     }
 
     /**
-     * Dispatches a 6-digit OTP to the user's phone via SMS (when SEND_SMS is granted)
-     * AND posts a WhatsApp-style high-priority system notification so the OTP is always
-     * received reliably outside the app on any Android device or emulator.
+     * Dispatches a 6-digit OTP via a high-priority system notification so the OTP is always
+     * received reliably on every Android device (Android 7–16) without needing restricted SEND_SMS permission.
      */
     fun dispatchMobileOtp(context: Context, rawPhone: String, otp: String): Boolean {
         val normalizedPhone = normalizePhoneNumber(rawPhone)
-        var smsSent = false
-        try {
-            val hasSmsPerm = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.SEND_SMS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasSmsPerm && normalizedPhone.length == 10) {
-                val smsManager = context.getSystemService(SmsManager::class.java)
-                smsManager?.sendTextMessage(
-                    normalizedPhone,
-                    null,
-                    "Health Care AI Login OTP: $otp. Valid for 5 minutes. Do not share this code.",
-                    null,
-                    null
-                )
-                smsSent = true
-            }
-        } catch (_: Exception) {
-            smsSent = false
-        }
+        val smsSent = false
 
         // Always also send outside system notification (heads-up message style)
         try {

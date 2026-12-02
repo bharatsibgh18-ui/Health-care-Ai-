@@ -9,9 +9,13 @@ import com.example.data.local.DeveloperUserPresenceSummary
 import com.example.data.local.PublicDoctorEntity
 import com.example.data.repository.TriageRepository
 import com.example.ui.screens.formatOnlineDuration
+import com.example.ui.screens.formatRelativeActiveTime
 import com.example.ui.viewmodel.AppScreen
 import com.example.ui.viewmodel.MediAssistViewModel
 import com.example.utils.AuthSecurityHelper
+import com.example.utils.DeviceIdentityHelper
+import com.example.utils.EmergencySosLocationHelper
+import android.Manifest
 import android.os.Looper
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -231,5 +235,74 @@ class DeveloperConsoleAndPresenceTest {
         assertEquals("45s", formatOnlineDuration(45))
         assertEquals("2m 5s", formatOnlineDuration(125))
         assertEquals("1h 5m", formatOnlineDuration(3900))
+    }
+
+    @Test
+    fun `cross-device presence separates distinct devices and detects stale heartbeats`() {
+        val now = 1_750_000_000_000L
+        val devPhone = DeveloperUserPresenceSummary(
+            username = "patient_raj",
+            totalOnlineSeconds = 240L,
+            lastOnlineAt = now - 15_000L,
+            isCurrentlyOnline = true,
+            authMethod = "PASSWORD",
+            deviceId = "dev_aaa111",
+            deviceName = "Samsung Galaxy A55 • Android 15",
+            appVersion = "18.0",
+            isCurrentDevice = true
+        )
+        val otherPhone = DeveloperUserPresenceSummary(
+            username = "patient_raj",
+            totalOnlineSeconds = 120L,
+            lastOnlineAt = now - 20_000L,
+            isCurrentlyOnline = true,
+            authMethod = "PASSWORD",
+            deviceId = "dev_bbb222",
+            deviceName = "Pixel 8 • Android 16",
+            appVersion = "18.0",
+            isCurrentDevice = false
+        )
+        val stalePhone = otherPhone.copy(
+            deviceId = "dev_ccc333",
+            lastOnlineAt = now - 120_000L,
+            isCurrentlyOnline = true
+        )
+
+        // Same username on two different phones must have distinct uniqueKeys so they never overwrite
+        assertTrue(devPhone.uniqueKey != otherPhone.uniqueKey)
+        assertTrue(devPhone.isLiveOnline(now))
+        assertTrue(otherPhone.isLiveOnline(now))
+        // Stale heartbeat (> 90s old) must report offline even if last cloud flag was true
+        assertFalse(stalePhone.isLiveOnline(now))
+
+        assertEquals("just now", formatRelativeActiveTime(now - 5_000L, now))
+        assertEquals("25s ago", formatRelativeActiveTime(now - 25_000L, now))
+        assertEquals("2m ago", formatRelativeActiveTime(now - 125_000L, now))
+    }
+
+    @Test
+    fun `device identity helper generates persistent anonymous id and non-blank display label`() {
+        val firstId = DeviceIdentityHelper.getOrCreateDeviceId(context)
+        val secondId = DeviceIdentityHelper.getOrCreateDeviceId(context)
+        assertTrue(firstId.startsWith("dev_"))
+        assertEquals(firstId, secondId)
+        assertTrue(DeviceIdentityHelper.getDeviceDisplayLabel().isNotBlank())
+    }
+
+    @Test
+    fun `android 14 plus manifest omits restricted SEND_SMS permission and SOS only needs location`() {
+        val pkgInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            android.content.pm.PackageManager.GET_PERMISSIONS
+        )
+        val requested = pkgInfo.requestedPermissions?.toList().orEmpty()
+        assertFalse(requested.contains(Manifest.permission.SEND_SMS))
+        assertTrue(requested.contains(Manifest.permission.INTERNET))
+        assertTrue(requested.contains(Manifest.permission.ACCESS_FINE_LOCATION))
+
+        // Grant only location permission (never SEND_SMS) and confirm SOS permission check passes
+        val app = context.applicationContext as Application
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        assertTrue(EmergencySosLocationHelper.hasRequiredPermissions(context))
     }
 }

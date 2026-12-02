@@ -29,12 +29,15 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
@@ -63,10 +66,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,6 +93,7 @@ import com.example.ui.theme.SafeMint
 import com.example.ui.theme.tr
 import com.example.ui.viewmodel.AppScreen
 import com.example.ui.viewmodel.MediAssistViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -104,11 +110,20 @@ fun DeveloperControlPanelScreen(
     val allPublicDoctors by viewModel.allPublicDoctors.collectAsState()
     val devAppConfig by viewModel.devAppConfig.collectAsState()
     val userPresenceList by viewModel.developerUserPresenceList.collectAsState()
+    val cloudPresenceSyncState by viewModel.cloudPresenceSyncState.collectAsState()
+    val lastCloudPresenceSyncAt by viewModel.lastCloudPresenceSyncAt.collectAsState()
     val devUpgradeStatus by viewModel.devUpgradeStatus.collectAsState()
     val selectedLanguage by viewModel.selectedLanguage.collectAsState()
     val devScope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableIntStateOf(1) } // Open directly on Publish Upgrade for fast workflow
+
+    DisposableEffect(Unit) {
+        viewModel.startLiveDeveloperPresenceObserver()
+        onDispose {
+            viewModel.stopLiveDeveloperPresenceObserver()
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.refreshDeveloperCloudConsole()
@@ -1086,10 +1101,29 @@ fun DeveloperControlPanelScreen(
                 }
 
                 // ---------------------------------------------------------
-                // TAB 3: PRIVACY-PRESERVING USER USERNAMES & ONLINE TIME
+                // TAB 3: LIVE CROSS-DEVICE USER PRESENCE (PRIVACY-PROTECTED)
                 // ---------------------------------------------------------
                 else -> {
-                    val onlineCount = userPresenceList.count { it.isCurrentlyOnline }
+                    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                    var presenceFilter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Live Online, 2 = Other Devices
+
+                    LaunchedEffect(selectedTab) {
+                        while (true) {
+                            nowMillis = System.currentTimeMillis()
+                            delay(5_000L)
+                        }
+                    }
+
+                    val liveOnlineCount = userPresenceList.count { it.isLiveOnline(nowMillis) }
+                    val otherDeviceCount = userPresenceList.count { !it.isCurrentDevice }
+                    val filteredPresenceList = when (presenceFilter) {
+                        1 -> userPresenceList.filter { it.isLiveOnline(nowMillis) }
+                        2 -> userPresenceList.filter { !it.isCurrentDevice }
+                        else -> userPresenceList
+                    }
+                    val isCloudLive = cloudPresenceSyncState == "LIVE"
+                    val isCloudError = cloudPresenceSyncState.startsWith("ERROR")
+
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(16.dp),
@@ -1097,37 +1131,171 @@ fun DeveloperControlPanelScreen(
                     ) {
                         item {
                             Card(
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = SafeMint.copy(alpha = 0.14f))
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = when {
+                                        isCloudLive -> SafeMint.copy(alpha = 0.14f)
+                                        isCloudError -> EmergencyRed.copy(alpha = 0.10f)
+                                        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                    }
+                                ),
+                                modifier = Modifier.fillMaxWidth().testTag("dev_live_presence_status_card")
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Security,
-                                        contentDescription = null,
-                                        tint = PrimaryTeal,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = tr(
-                                                "Privacy-Protected Activity View (${userPresenceList.size} Users • $onlineCount Online)",
-                                                "સુરક્ષિત યુઝર એક્ટિવિટી (${userPresenceList.size} યુઝર્સ • $onlineCount ઓનલાઇન)",
-                                                "गोपनीयता-सुरक्षित गतिविधि (${userPresenceList.size} यूज़र्स • $onlineCount ऑनलाइन)"
-                                            ),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isCloudLive) Icons.Default.CloudDone else Icons.Default.Devices,
+                                            contentDescription = null,
+                                            tint = if (isCloudError) EmergencyRed else PrimaryTeal,
+                                            modifier = Modifier.size(24.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = when {
+                                                    isCloudLive -> tr(
+                                                        "LIVE CLOUD SYNC • All Devices",
+                                                        "લાઇવ ક્લાઉડ સિંક • બધા ડિવાઇસ",
+                                                        "लाइव क्लाउड सिंक • सभी डिवाइस"
+                                                    )
+                                                    isCloudError -> tr(
+                                                        "Cloud Sync Issue (Retrying)",
+                                                        "ક્લાઉડ સિંક સમસ્યા (ફરી પ્રયાસ કરો)",
+                                                        "क्लाउड सिंक समस्या (पुनः प्रयास करें)"
+                                                    )
+                                                    else -> tr(
+                                                        "Connecting to Live Cloud...",
+                                                        "લાઇવ ક્લાઉડ સાથે જોડાઈ રહ્યું છે...",
+                                                        "लाइव क्लाउड से कनेक्ट हो रहा है..."
+                                                    )
+                                                },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isCloudError) EmergencyRed else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = when {
+                                                    isCloudError -> cloudPresenceSyncState
+                                                    lastCloudPresenceSyncAt > 0L -> tr(
+                                                        "Updated ${formatRelativeActiveTime(lastCloudPresenceSyncAt, nowMillis)} • Real-time cross-device stream",
+                                                        "અપડેટ: ${formatRelativeActiveTime(lastCloudPresenceSyncAt, nowMillis)} • રીઅલ-ટાઇમ લાઇવ અપડેટ",
+                                                        "अपडेट: ${formatRelativeActiveTime(lastCloudPresenceSyncAt, nowMillis)} • रियल-टाइम लाइव स्ट्रीम"
+                                                    )
+                                                    else -> tr(
+                                                        "Shows live logins from every Android phone using Health Care AI.",
+                                                        "આ એપ વાપરતા દરેક એન્ડ્રોઇડ ફોનના લાઇવ લોગિન અહીં તરત જ દેખાશે.",
+                                                        "इस ऐप का उपयोग करने वाले हर एंड्रॉइड फोन के लाइव लॉगिन यहाँ तुरंत दिखेंगे।"
+                                                    )
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.refreshDeveloperCloudConsole() },
+                                            modifier = Modifier.size(48.dp).testTag("dev_presence_refresh_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = tr("Refresh Live Users", "લાઇવ યુઝર્સ રિફ્રેશ કરો", "लाइव यूज़र्स रिफ्रेश करें"),
+                                                tint = PrimaryTeal
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = "${userPresenceList.size}",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = tr("Total", "કુલ", "कुल"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = "$liveOnlineCount",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = SafeMint
+                                                )
+                                                Text(
+                                                    text = tr("Live Now", "લાઇવ ઓનલાઇન", "अभी लाइव"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = "$otherDeviceCount",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MaterialTheme.colorScheme.tertiary
+                                                )
+                                                Text(
+                                                    text = tr("Other Phones", "બીજા ડિવાઇસ", "अन्य डिवाइस"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Security,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = tr(
-                                                "Shows ONLY username and online duration/last active time. Passwords, chats & personal medical logs are never shown.",
-                                                "અહીં માત્ર યુઝરનું નામ (Username) અને ઓનલાઇન રહેવાનો સમય જ દેખાય છે. પાસવર્ડ કે અંગત આરોગ્ય ડેટા દેખાતો નથી.",
-                                                "यहाँ केवल यूज़रनेम और ऑनलाइन समय दिखाई देता है। पासवर्ड या निजी मेडिकल डेटा नहीं दिखता।"
+                                                "Privacy-protected: shows only username, device model & online time. Passwords, chats & medical logs are never uploaded.",
+                                                "સુરક્ષિત: માત્ર યુઝરનેમ, ફોનનું મોડેલ અને ઓનલાઇન સમય જ દેખાય છે. પાસવર્ડ કે આરોગ્ય ડેટા ક્યારેય અપલોડ થતો નથી.",
+                                                "गोपनीयता-सुरक्षित: केवल यूज़रनेम, डिवाइस मॉडल और ऑनलाइन समय दिखता है। पासवर्ड या मेडिकल डेटा कभी अपलोड नहीं होता।"
                                             ),
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -1135,26 +1303,113 @@ fun DeveloperControlPanelScreen(
                             }
                         }
 
-                        if (userPresenceList.isEmpty()) {
-                            item {
-                                Text(
-                                    text = tr(
-                                        "No signed-in users recorded yet.",
-                                        "હજુ સુધી કોઈ યુઝર નોંધાયેલ નથી.",
-                                        "अभी तक कोई उपयोगकर्ता दर्ज नहीं है।"
-                                    ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(8.dp)
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = presenceFilter == 0,
+                                    onClick = { presenceFilter = 0 },
+                                    label = {
+                                        Text(
+                                            tr(
+                                                "All (${userPresenceList.size})",
+                                                "બધા (${userPresenceList.size})",
+                                                "सभी (${userPresenceList.size})"
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("dev_presence_filter_all")
+                                )
+                                FilterChip(
+                                    selected = presenceFilter == 1,
+                                    onClick = { presenceFilter = 1 },
+                                    label = {
+                                        Text(
+                                            tr(
+                                                "Live Online ($liveOnlineCount)",
+                                                "લાઇવ ઓનલાઇન ($liveOnlineCount)",
+                                                "लाइव ऑनलाइन ($liveOnlineCount)"
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("dev_presence_filter_online")
+                                )
+                                FilterChip(
+                                    selected = presenceFilter == 2,
+                                    onClick = { presenceFilter = 2 },
+                                    label = {
+                                        Text(
+                                            tr(
+                                                "Other Devices ($otherDeviceCount)",
+                                                "બીજા ડિવાઇસ ($otherDeviceCount)",
+                                                "अन्य डिवाइस ($otherDeviceCount)"
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("dev_presence_filter_other")
                                 )
                             }
-                        } else {
-                            items(userPresenceList, key = { it.username }) { user ->
+                        }
+
+                        if (filteredPresenceList.isEmpty()) {
+                            item {
                                 Card(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                                     ),
-                                    modifier = Modifier.fillMaxWidth().testTag("dev_user_presence_${user.username}")
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = when (presenceFilter) {
+                                            2 -> tr(
+                                                "No other Android devices have signed in yet. Once any user logs in on another phone with internet, they will appear here live within seconds.",
+                                                "હજુ સુધી બીજા કોઈ એન્ડ્રોઇડ ફોનમાંથી લોગિન થયું નથી. જેવું કોઈ યુઝર બીજા ફોનમાં ઇન્ટરનેટ સાથે લોગિન કરશે, તે અહીં તરત લાઇવ દેખાશે.",
+                                                "अभी तक किसी अन्य एंड्रॉइड फोन से लॉगिन नहीं हुआ है। जैसे ही कोई यूज़र दूसरे फोन पर लॉगिन करेगा, वह यहाँ तुरंत लाइव दिखेगा।"
+                                            )
+                                            1 -> tr(
+                                                "No users are currently active right now.",
+                                                "હાલમાં કોઈ યુઝર લાઇવ ઓનલાઇન નથી.",
+                                                "वर्तमान में कोई यूज़र लाइव ऑनलाइन नहीं है।"
+                                            )
+                                            else -> tr(
+                                                "No signed-in users recorded yet.",
+                                                "હજુ સુધી કોઈ યુઝર નોંધાયેલ નથી.",
+                                                "अभी तक कोई उपयोगकर्ता दर्ज नहीं है।"
+                                            )
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(filteredPresenceList, key = { it.uniqueKey }) { user ->
+                                val isLive = user.isLiveOnline(nowMillis)
+                                val deviceText = buildString {
+                                    append(user.deviceName.ifBlank { "Android Device" })
+                                    if (user.appVersion.isNotBlank()) {
+                                        append(" • v")
+                                        append(user.appVersion)
+                                    }
+                                }
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isLive && !user.isCurrentDevice) {
+                                            PrimaryTeal.copy(alpha = 0.10f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("dev_user_presence_${user.uniqueKey}")
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(14.dp),
@@ -1162,16 +1417,68 @@ fun DeveloperControlPanelScreen(
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = if (user.isCurrentlyOnline) SafeMint else MaterialTheme.colorScheme.outline,
+                                            color = if (isLive) SafeMint else MaterialTheme.colorScheme.outline,
                                             modifier = Modifier.size(12.dp)
                                         ) {}
                                         Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "@${user.username}",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "@${user.username}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (user.isCurrentDevice) {
+                                                        MaterialTheme.colorScheme.secondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.tertiaryContainer
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (user.isCurrentDevice) {
+                                                            tr("THIS DEVICE", "આ ડિવાઇસ", "यह डिवाइस")
+                                                        } else {
+                                                            tr("OTHER DEVICE", "બીજું ડિવાઇસ", "अन्य डिवाइस")
+                                                        },
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (user.isCurrentDevice) {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                                        },
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PhoneAndroid,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = deviceText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                             Text(
                                                 text = tr(
                                                     "Online Time: ${formatOnlineDuration(user.totalOnlineSeconds)} • ${user.authMethod}",
@@ -1184,27 +1491,28 @@ fun DeveloperControlPanelScreen(
                                             )
                                             Text(
                                                 text = tr(
-                                                    "Last Online: ${timeFmt.format(Date(user.lastOnlineAt))}",
-                                                    "છેલ્લે ઓનલાઇન: ${timeFmt.format(Date(user.lastOnlineAt))}",
-                                                    "अंतिम ऑनलाइन: ${timeFmt.format(Date(user.lastOnlineAt))}"
+                                                    "Active ${formatRelativeActiveTime(user.lastOnlineAt, nowMillis)} • ${timeFmt.format(Date(user.lastOnlineAt))}",
+                                                    "સક્રિય: ${formatRelativeActiveTime(user.lastOnlineAt, nowMillis)} • ${timeFmt.format(Date(user.lastOnlineAt))}",
+                                                    "सक्रिय: ${formatRelativeActiveTime(user.lastOnlineAt, nowMillis)} • ${timeFmt.format(Date(user.lastOnlineAt))}"
                                                 ),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = if (user.isCurrentlyOnline) {
-                                                SafeMint.copy(alpha = 0.2f)
+                                            color = if (isLive) {
+                                                SafeMint.copy(alpha = 0.22f)
                                             } else {
                                                 MaterialTheme.colorScheme.surfaceVariant
                                             }
                                         ) {
                                             Text(
-                                                text = if (user.isCurrentlyOnline) "ONLINE" else "OFFLINE",
+                                                text = if (isLive) "LIVE NOW" else "OFFLINE",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (user.isCurrentlyOnline) SafeMint else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (isLive) SafeMint else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
@@ -1317,5 +1625,17 @@ fun formatOnlineDuration(totalSeconds: Long): String {
         hrs > 0 -> "${hrs}h ${mins}m"
         mins > 0 -> "${mins}m ${secs}s"
         else -> "${secs}s"
+    }
+}
+
+fun formatRelativeActiveTime(lastOnlineAt: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    if (lastOnlineAt <= 0L) return "just now"
+    val diffSec = ((nowMillis - lastOnlineAt) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 10L -> "just now"
+        diffSec < 60L -> "${diffSec}s ago"
+        diffSec < 3600L -> "${diffSec / 60L}m ago"
+        diffSec < 86400L -> "${diffSec / 3600L}h ago"
+        else -> "${diffSec / 86400L}d ago"
     }
 }

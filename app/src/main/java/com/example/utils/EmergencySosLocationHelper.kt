@@ -6,8 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
-import android.telephony.SmsManager
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
@@ -18,20 +16,17 @@ import kotlinx.coroutines.tasks.await
 object EmergencySosLocationHelper {
 
     /**
-     * Checks if fine location and SMS permissions are granted.
+     * Checks if location permission is granted for GPS SOS coordinates.
+     * SMS composition uses the zero-permission ACTION_SENDTO intent for Android 14+ & Play Policy compliance.
      */
     fun hasRequiredPermissions(context: Context): Boolean {
-        val hasFineLoc = ContextCompat.checkSelfPermission(
+        return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        val hasSms = ContextCompat.checkSelfPermission(
+        ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.SEND_SMS
+            Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
-
-        return hasFineLoc && hasSms
     }
 
     /**
@@ -39,14 +34,7 @@ object EmergencySosLocationHelper {
      */
     @SuppressLint("MissingPermission")
     suspend fun getCurrentLocation(context: Context): Pair<Double, Double>? {
-        val hasPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
+        val hasPermission = hasRequiredPermissions(context)
         if (!hasPermission) return null
 
         val fusedClient: FusedLocationProviderClient =
@@ -76,8 +64,8 @@ object EmergencySosLocationHelper {
     }
 
     /**
-     * Dispatches an emergency SOS SMS to the emergency contact with location link.
-     * Falls back to opening the SMS composer if direct background SMS permission is not available.
+     * Opens the user's SMS app pre-filled with the emergency SOS message and live GPS link
+     * using the zero-permission ACTION_SENDTO intent (fully compatible with Android 7–16).
      */
     fun sendSosSms(
         context: Context,
@@ -95,45 +83,20 @@ object EmergencySosLocationHelper {
         }
 
         val message = "🚨 EMERGENCY SOS ALERT! $patientName is in critical distress and triggered an Emergency Red Flag alert.$locationText\nPlease assist immediately or send medical help!"
-
-        val hasSmsPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.SEND_SMS
-        ) == PackageManager.PERMISSION_GRANTED
-
-        return if (hasSmsPermission) {
-            try {
-                val smsManager: SmsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    context.getSystemService(SmsManager::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    SmsManager.getDefault()
-                }
-
-                val parts = smsManager.divideMessage(message)
-                smsManager.sendMultipartTextMessage(cleanNumber, null, parts, null, null)
-                true
-            } catch (e: Exception) {
-                e.printStackTrace()
-                // Fallback to launching SMS app
-                openSmsApp(context, cleanNumber, message)
-                false
-            }
-        } else {
-            // Intent fallback
-            openSmsApp(context, cleanNumber, message)
-            false
-        }
+        return openSmsApp(context, cleanNumber, message)
     }
 
-    private fun openSmsApp(context: Context, phoneNumber: String, message: String) {
-        try {
+    private fun openSmsApp(context: Context, phoneNumber: String, message: String): Boolean {
+        return try {
             val intent = Intent(Intent.ACTION_SENDTO).apply {
                 data = Uri.parse("smsto:$phoneNumber")
                 putExtra("sms_body", message)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-        } catch (_: Exception) {}
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 }

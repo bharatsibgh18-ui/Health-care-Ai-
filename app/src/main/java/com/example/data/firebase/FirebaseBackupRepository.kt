@@ -7,11 +7,13 @@ import com.example.data.local.DeveloperUserPresenceSummary
 import com.example.data.local.PublicDoctorEntity
 import com.example.data.local.SymptomLogEntity
 import com.example.data.local.UserProfileEntity
+import com.example.utils.DevLogger
 import com.google.firebase.Firebase
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.firestore.firestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.tasks.await
 
 class FirebaseBackupRepository(private val context: Context) {
@@ -19,21 +21,19 @@ class FirebaseBackupRepository(private val context: Context) {
     private fun getFirestoreOrNull(): FirebaseFirestore? {
         return try {
             val databaseId = try {
-                context.getString(R.string.firestore_database_id)
+                context.getString(R.string.firestore_database_id).trim()
             } catch (_: Throwable) {
-                "(default)"
+                ""
             }
             if (databaseId.isNotBlank() && databaseId != "(default)") {
-                Firebase.firestore(databaseId)
+                FirebaseFirestore.getInstance(databaseId)
             } else {
-                Firebase.firestore
-            }
-        } catch (_: Throwable) {
-            try {
-                Firebase.firestore
-            } catch (_: Throwable) {
+                DevLogger.w("CloudSync", "firestore_database_id resource missing; cannot bind named database.")
                 null
             }
+        } catch (e: Throwable) {
+            DevLogger.w("CloudSync", "Failed to initialize Firestore: ${e.message}")
+            null
         }
     }
 
@@ -273,25 +273,60 @@ class FirebaseBackupRepository(private val context: Context) {
         }
     }
 
+    private fun parsePresenceDoc(doc: DocumentSnapshot): DeveloperUserPresenceSummary? {
+        val username = doc.getString("username")?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val clientLastOnline = doc.getLong("lastOnlineAt") ?: 0L
+        val serverTimestampMs = try {
+            doc.getTimestamp("serverUpdatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.toDate()
+                ?.time ?: 0L
+        } catch (_: Throwable) {
+            0L
+        }
+        val effectiveLastOnline = maxOf(clientLastOnline, serverTimestampMs)
+        return DeveloperUserPresenceSummary(
+            username = username,
+            authMethod = doc.getString("authMethod") ?: "PASSWORD",
+            totalOnlineSeconds = (doc.getLong("totalOnlineSeconds") ?: 0L).coerceAtLeast(0L),
+            lastOnlineAt = effectiveLastOnline,
+            isCurrentlyOnline = doc.getBoolean("isCurrentlyOnline") ?: false,
+            deviceId = doc.getString("deviceId") ?: "",
+            deviceName = doc.getString("deviceName") ?: "",
+            appVersion = doc.getString("appVersion") ?: ""
+        )
+    }
+
     /**
-     * Syncs ONLY username and online duration/timestamp — never syncs passwords, salts, phone, or medical logs.
+     * Syncs ONLY username, anonymous device label, and online duration/timestamp —
+     * never syncs passwords, salts, phone numbers, or medical logs.
+     * Uses per-device document IDs so logins from multiple Android devices appear simultaneously.
      */
     suspend fun syncUserPresence(summary: DeveloperUserPresenceSummary): Result<Unit> {
         return try {
             val firestore = getFirestoreOrNull()
                 ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
-            val cleanDocId = summary.username.trim().replace("/", "_")
-            if (cleanDocId.isBlank()) return Result.success(Unit)
-            val map = hashMapOf(
-                "username" to summary.username,
+            val cleanUser = summary.username.trim().replace("/", "_").replace(" ", "_")
+            if (cleanUser.isBlank()) return Result.success(Unit)
+            val cleanDevice = summary.deviceId.trim().replace("/", "_").replace(" ", "_")
+            val cleanDocId = if (cleanDevice.isNotBlank()) "${cleanUser}__${cleanDevice}" else cleanUser
+            val map = hashMapOf<String, Any>(
+                "username" to summary.username.trim(),
                 "authMethod" to summary.authMethod,
-                "totalOnlineSeconds" to summary.totalOnlineSeconds,
+                "totalOnlineSeconds" to summary.totalOnlineSeconds.coerceAtLeast(0L),
                 "lastOnlineAt" to summary.lastOnlineAt,
-                "isCurrentlyOnline" to summary.isCurrentlyOnline
+                "serverUpdatedAt" to FieldValue.serverTimestamp(),
+                "isCurrentlyOnline" to summary.isCurrentlyOnline,
+                "deviceId" to cleanDevice,
+                "deviceName" to summary.deviceName.take(120),
+                "appVersion" to summary.appVersion.take(32)
             )
-            firestore.collection("user_presence").document(cleanDocId).set(map).await()
+            firestore.collection("user_presence")
+                .document(cleanDocId)
+                .set(map, SetOptions.merge())
+                .await()
             Result.success(Unit)
         } catch (e: Throwable) {
+            DevLogger.w("CloudPresence", "syncUserPresence failed for '${summary.username}': ${e.message}")
             Result.failure(e)
         }
     }
@@ -301,19 +336,45 @@ class FirebaseBackupRepository(private val context: Context) {
             val firestore = getFirestoreOrNull()
                 ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
             val snap = firestore.collection("user_presence").get().await()
-            val list = snap.documents.mapNotNull { doc ->
-                val username = doc.getString("username") ?: return@mapNotNull null
-                DeveloperUserPresenceSummary(
-                    username = username,
-                    authMethod = doc.getString("authMethod") ?: "PASSWORD",
-                    totalOnlineSeconds = doc.getLong("totalOnlineSeconds") ?: 0L,
-                    lastOnlineAt = doc.getLong("lastOnlineAt") ?: 0L,
-                    isCurrentlyOnline = doc.getBoolean("isCurrentlyOnline") ?: false
-                )
-            }
+            val list = snap.documents.mapNotNull { parsePresenceDoc(it) }
             Result.success(list)
         } catch (e: Throwable) {
+            DevLogger.w("CloudPresence", "fetchAllUserPresence failed: ${e.message}")
             Result.failure(e)
+        }
+    }
+
+    /**
+     * Real-time Firestore listener so the Developer Console immediately displays users
+     * logging in on ANY other Android device without manual refresh.
+     */
+    fun observeAllUserPresence(
+        onUpdate: (List<DeveloperUserPresenceSummary>) -> Unit,
+        onError: (String) -> Unit = {}
+    ): ListenerRegistration? {
+        return try {
+            val firestore = getFirestoreOrNull()
+            if (firestore == null) {
+                onError("Firestore cloud instance unavailable")
+                return null
+            }
+            firestore.collection("user_presence")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        val msg = error.message ?: "Live cloud listener error"
+                        DevLogger.w("CloudPresence", "observeAllUserPresence error: $msg")
+                        onError(msg)
+                        return@addSnapshotListener
+                    }
+                    if (snapshot == null) return@addSnapshotListener
+                    val list = snapshot.documents.mapNotNull { parsePresenceDoc(it) }
+                    onUpdate(list)
+                }
+        } catch (e: Throwable) {
+            val msg = e.message ?: "Unable to start live presence listener"
+            DevLogger.w("CloudPresence", msg)
+            onError(msg)
+            null
         }
     }
 }

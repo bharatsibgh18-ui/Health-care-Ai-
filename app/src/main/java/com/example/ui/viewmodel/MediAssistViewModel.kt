@@ -2912,6 +2912,22 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         } catch (_: Throwable) {}
     }
 
+    private val localDeviceId: String by lazy {
+        com.example.utils.DeviceIdentityHelper.getOrCreateDeviceId(getApplication())
+    }
+
+    private val localDeviceName: String by lazy {
+        com.example.utils.DeviceIdentityHelper.getDeviceDisplayLabel()
+    }
+
+    private var userPresenceListener: com.google.firebase.firestore.ListenerRegistration? = null
+
+    private val _cloudPresenceSyncState = MutableStateFlow("CONNECTING")
+    val cloudPresenceSyncState: StateFlow<String> = _cloudPresenceSyncState.asStateFlow()
+
+    private val _lastCloudPresenceSyncAt = MutableStateFlow(0L)
+    val lastCloudPresenceSyncAt: StateFlow<Long> = _lastCloudPresenceSyncAt.asStateFlow()
+
     private val _cloudUserPresence =
         MutableStateFlow<List<com.example.data.local.DeveloperUserPresenceSummary>>(emptyList())
 
@@ -2921,20 +2937,66 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
             _cloudUserPresence
         ) { localList, cloudList ->
             val merged = linkedMapOf<String, com.example.data.local.DeveloperUserPresenceSummary>()
-            (localList + cloudList).forEach { entry ->
-                val existing = merged[entry.username]
+            val annotatedLocal = localList.map { entry ->
+                entry.copy(
+                    deviceId = entry.deviceId.ifBlank { localDeviceId },
+                    deviceName = entry.deviceName.ifBlank { localDeviceName },
+                    appVersion = entry.appVersion.ifBlank { com.example.BuildConfig.VERSION_NAME },
+                    isCurrentDevice = true
+                )
+            }
+            val annotatedCloud = cloudList.map { entry ->
+                val isLocal = entry.deviceId.isNotBlank() && entry.deviceId == localDeviceId
+                entry.copy(isCurrentDevice = isLocal)
+            }
+            (annotatedLocal + annotatedCloud).forEach { entry ->
+                val key = entry.uniqueKey
+                val existing = merged[key]
                 if (existing == null ||
-                    entry.totalOnlineSeconds > existing.totalOnlineSeconds ||
-                    entry.lastOnlineAt > existing.lastOnlineAt
+                    entry.lastOnlineAt > existing.lastOnlineAt ||
+                    (entry.lastOnlineAt == existing.lastOnlineAt && entry.totalOnlineSeconds > existing.totalOnlineSeconds)
                 ) {
-                    merged[entry.username] = entry
+                    merged[key] = entry.copy(
+                        deviceName = entry.deviceName.ifBlank { existing?.deviceName ?: "" },
+                        appVersion = entry.appVersion.ifBlank { existing?.appVersion ?: "" },
+                        isCurrentDevice = entry.isCurrentDevice || (existing?.isCurrentDevice == true)
+                    )
                 }
             }
+            val now = System.currentTimeMillis()
             merged.values.sortedWith(
-                compareByDescending<com.example.data.local.DeveloperUserPresenceSummary> { it.isCurrentlyOnline }
+                compareByDescending<com.example.data.local.DeveloperUserPresenceSummary> { it.isLiveOnline(now) }
+                    .thenByDescending { !it.isCurrentDevice }
                     .thenByDescending { it.lastOnlineAt }
             )
         }.safeStateIn(emptyList())
+
+    fun startLiveDeveloperPresenceObserver() {
+        if (!_authSession.value.isDeveloper) return
+        if (userPresenceListener != null) return
+        _cloudPresenceSyncState.value = "CONNECTING"
+        try {
+            userPresenceListener = firebaseBackupRepo.observeAllUserPresence(
+                onUpdate = { cloudUsers ->
+                    _cloudUserPresence.value = cloudUsers
+                    _lastCloudPresenceSyncAt.value = System.currentTimeMillis()
+                    _cloudPresenceSyncState.value = "LIVE"
+                },
+                onError = { errMsg ->
+                    _cloudPresenceSyncState.value = "ERROR: $errMsg"
+                }
+            )
+        } catch (e: Throwable) {
+            _cloudPresenceSyncState.value = "ERROR: ${e.message ?: "Unavailable"}"
+        }
+    }
+
+    fun stopLiveDeveloperPresenceObserver() {
+        try {
+            userPresenceListener?.remove()
+        } catch (_: Throwable) {}
+        userPresenceListener = null
+    }
 
     private val _devUpgradeStatus = MutableStateFlow<String?>(null)
     val devUpgradeStatus: StateFlow<String?> = _devUpgradeStatus.asStateFlow()
@@ -2943,7 +3005,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         _devUpgradeStatus.value = null
     }
 
-    fun recordOnlineSessionHeartbeat(deltaSeconds: Long = 30L, isOnline: Boolean = true) {
+    fun recordOnlineSessionHeartbeat(deltaSeconds: Long = 15L, isOnline: Boolean = true) {
         val session = _authSession.value
         if (!session.isLoggedIn || session.username.isBlank()) return
         viewModelScope.launch {
@@ -2955,7 +3017,18 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                     isOnline = isOnline
                 )
                 if (updated != null) {
-                    firebaseBackupRepo.syncUserPresence(updated)
+                    val enriched = updated.copy(
+                        deviceId = localDeviceId,
+                        deviceName = localDeviceName,
+                        appVersion = com.example.BuildConfig.VERSION_NAME,
+                        isCurrentDevice = true
+                    )
+                    firebaseBackupRepo.syncUserPresence(enriched).onFailure { err ->
+                        com.example.utils.DevLogger.w(
+                            "CloudPresence",
+                            "Heartbeat cloud sync error for '${session.username}': ${err.message}"
+                        )
+                    }
                 }
             } catch (_: Throwable) {}
         }
@@ -2978,7 +3051,13 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                     isOnline = false
                 )
                 if (summary != null) {
-                    firebaseBackupRepo.syncUserPresence(summary)
+                    val enriched = summary.copy(
+                        deviceId = localDeviceId,
+                        deviceName = localDeviceName,
+                        appVersion = com.example.BuildConfig.VERSION_NAME,
+                        isCurrentDevice = true
+                    )
+                    firebaseBackupRepo.syncUserPresence(enriched)
                 }
             } catch (_: Throwable) {}
         }
@@ -3205,13 +3284,21 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
 
     fun refreshDeveloperCloudConsole() {
         if (!_authSession.value.isDeveloper) return
+        startLiveDeveloperPresenceObserver()
         viewModelScope.launch {
             try {
                 syncPublicDataFromCloud()
-                firebaseBackupRepo.fetchAllUserPresenceFromCloud().onSuccess { cloudUsers ->
-                    _cloudUserPresence.value = cloudUsers
-                }
-                _devUpgradeStatus.value = "Developer Console synced with latest cloud user activity."
+                firebaseBackupRepo.fetchAllUserPresenceFromCloud()
+                    .onSuccess { cloudUsers ->
+                        _cloudUserPresence.value = cloudUsers
+                        _lastCloudPresenceSyncAt.value = System.currentTimeMillis()
+                        _cloudPresenceSyncState.value = "LIVE"
+                        _devUpgradeStatus.value = "Live cloud synced (${cloudUsers.size} device session(s))."
+                    }
+                    .onFailure { err ->
+                        _cloudPresenceSyncState.value = "ERROR: ${err.message ?: "Cloud unavailable"}"
+                        _devUpgradeStatus.value = "Cloud sync failed: ${err.message ?: "Check internet"}"
+                    }
             } catch (_: Throwable) {}
         }
     }
@@ -3509,6 +3596,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
             devConfigListener?.remove()
             devConfigListener = null
         } catch (_: Exception) {}
+        stopLiveDeveloperPresenceObserver()
         try {
             textToSpeech?.stop()
             textToSpeech?.shutdown()

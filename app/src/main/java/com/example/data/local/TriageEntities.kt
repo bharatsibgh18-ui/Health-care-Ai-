@@ -327,15 +327,36 @@ data class UserAccountEntity(
 
 /**
  * Privacy-preserving projection exposed to the Developer Console:
- * strictly username and online activity timing only (no passwords, salts, phone numbers, or clinical records).
+ * strictly username, anonymous device label, and online activity timing only
+ * (no passwords, salts, phone numbers, or clinical records).
  */
 data class DeveloperUserPresenceSummary(
     val username: String,
     val authMethod: String,
     val totalOnlineSeconds: Long,
     val lastOnlineAt: Long,
-    val isCurrentlyOnline: Boolean
-)
+    val isCurrentlyOnline: Boolean,
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val appVersion: String = "",
+    val isCurrentDevice: Boolean = false
+) {
+    val uniqueKey: String
+        get() = if (deviceId.isNotBlank()) {
+            "${username.trim().lowercase()}__${deviceId.trim()}"
+        } else {
+            username.trim().lowercase()
+        }
+
+    fun isLiveOnline(
+        nowMillis: Long = System.currentTimeMillis(),
+        staleThresholdMs: Long = 90_000L
+    ): Boolean {
+        if (!isCurrentlyOnline) return false
+        if (lastOnlineAt <= 0L) return false
+        return (nowMillis - lastOnlineAt) <= staleThresholdMs
+    }
+}
 
 @Entity(
     tableName = "public_doctors",

@@ -326,12 +326,7 @@ fun EmergencyGuideScreen(
                                 android.Manifest.permission.ACCESS_FINE_LOCATION
                             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-                            val smsGranted = androidx.core.content.ContextCompat.checkSelfPermission(
-                                context,
-                                android.Manifest.permission.SEND_SMS
-                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-
-                            if (fineLocGranted && smsGranted) {
+                            if (fineLocGranted) {
                                 isSendingSos = true
                                 viewModel.triggerEmergencySosWithLocation(context) { _, msg ->
                                     isSendingSos = false
@@ -341,8 +336,7 @@ fun EmergencyGuideScreen(
                                 permissionLauncher.launch(
                                     arrayOf(
                                         android.Manifest.permission.ACCESS_FINE_LOCATION,
-                                        android.Manifest.permission.ACCESS_COARSE_LOCATION,
-                                        android.Manifest.permission.SEND_SMS
+                                        android.Manifest.permission.ACCESS_COARSE_LOCATION
                                     )
                                 )
                             }

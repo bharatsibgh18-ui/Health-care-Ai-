@@ -176,10 +176,11 @@ class MainActivity : ComponentActivity() {
 
             val devAppConfig by viewModel.devAppConfig.collectAsState()
 
-            // Sync public app config/upgrades on app startup even before login
+            // Sync public app config/upgrades & start live real-time observer on app startup
             LaunchedEffect(Unit) {
                 try {
                     viewModel.syncPublicDataFromCloud()
+                    viewModel.startLivePublicConfigObserver()
                 } catch (_: Throwable) {}
             }
 
@@ -377,14 +378,14 @@ fun MediAssistApp(viewModel: MediAssistViewModel) {
         )
     }
 
-    // Sync public doctors/config and accumulate foreground online duration every 30s
+    // Sync public doctors/config and send live cross-device presence heartbeat every 15s
     LaunchedEffect(authSession.isLoggedIn, authSession.username) {
         if (authSession.isLoggedIn) {
             viewModel.syncPublicDataFromCloud()
             viewModel.recordOnlineSessionHeartbeat(0L, isOnline = true)
             while (true) {
-                delay(30_000L)
-                viewModel.recordOnlineSessionHeartbeat(30L, isOnline = true)
+                delay(15_000L)
+                viewModel.recordOnlineSessionHeartbeat(15L, isOnline = true)
             }
         }
     }
