@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Health Care AI</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">+</div>
+        <div>
+          <h1>Health Care AI</h1>
+          <p id="brandSubtitle">Clinical Desktop v21.0</p>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button id="navTriage" class="nav-btn active" data-tab="triage">AI Triage Chat</button>
+        <button id="navWellness" class="nav-btn" data-tab="wellness">Water &amp; Medicines</button>
+        <button id="navEmergency" class="nav-btn" data-tab="emergency">Emergency Guide</button>
+        <button id="navProfile" class="nav-btn" data-tab="profile">Health Profile &amp; Key</button>
+      </nav>
+
+      <div class="lang-box">
+        <label id="langLabel" for="languageSelect">Language</label>
+        <select id="languageSelect">
+          <option value="English">English</option>
+          <option value="Gujarati">ગુજરાતી (Gujarati)</option>
+          <option value="Hindi">हिन्दी (Hindi)</option>
+        </select>
+      </div>
+    </aside>
+
+    <main class="main-panel">
+      <section id="tab-triage" class="tab-view active">
+        <header class="panel-header">
+          <div>
+            <h2 id="triageTitle">AI Symptom &amp; Clinical Triage</h2>
+            <p id="triageSub" class="sub">Personalized clinical support in English, Gujarati, and Hindi</p>
+          </div>
+          <button id="clearChatBtn" class="ghost-btn">Clear Chat</button>
+        </header>
+
+        <div class="chip-row">
+          <button id="chipFever" class="chip-btn" data-symptom="I have mild fever and body ache since yesterday">Fever &amp; Body Ache</button>
+          <button id="chipHeadache" class="chip-btn" data-symptom="I have mild headache and eye strain">Headache</button>
+          <button id="chipLab" class="chip-btn" data-symptom="What are normal fasting blood sugar and HbA1c values?">Lab Values</button>
+          <button id="chipAcidity" class="chip-btn" data-symptom="Safe home care for acidity and bloating">Acidity Relief</button>
+        </div>
+
+        <div id="chatMessages" class="chat-feed"></div>
+
+        <form id="chatForm" class="composer">
+          <input id="chatInput" type="text" placeholder="Describe your symptoms or health question..." autocomplete="off" />
+          <button id="sendBtn" type="submit" class="primary-btn">Send</button>
+        </form>
+      </section>
+
+      <section id="tab-wellness" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="wellnessTitle">Hydration &amp; Medicine Schedule</h2>
+            <p id="wellnessSub" class="sub">Local desktop health tracking saved automatically</p>
+          </div>
+        </header>
+        <div class="grid-two">
+          <div class="card">
+            <h3 id="waterCardTitle">Daily Water Intake</h3>
+            <p class="big-metric"><span id="waterTotal">0</span> ml <small>/ 2500 ml</small></p>
+            <div class="btn-row">
+              <button class="primary-btn water-add" data-ml="250">+250 ml</button>
+              <button class="primary-btn water-add" data-ml="500">+500 ml</button>
+              <button id="waterResetBtn" class="ghost-btn">Reset</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3 id="medCardTitle">Medicines</h3>
+            <form id="medForm" class="inline-form">
+              <input id="medName" type="text" placeholder="Medicine name & dose" required />
+              <input id="medTime" type="text" placeholder="e.g. 08:00 AM" required />
+              <button id="addMedBtn" type="submit" class="primary-btn">Add</button>
+            </form>
+            <ul id="medList" class="med-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-emergency" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="emergencyTitle">Emergency Red-Flag Numbers</h2>
+            <p id="emergencySub" class="sub">Seek immediate medical assistance if severe symptoms appear</p>
+          </div>
+        </header>
+        <div class="card emergency-card">
+          <h3 id="emergencyCardTitle">Call Emergency Services Immediately</h3>
+          <ul>
+            <li><strong>India Ambulance:</strong> 108</li>
+            <li><strong>National Emergency:</strong> 112</li>
+            <li><strong>Tele-MANAS Mental Health Helpline:</strong> 14416</li>
+            <li><strong id="redFlagsLabel">Red Flags:</strong> <span id="redFlagsText">Crushing chest pain, severe breathing difficulty, sudden facial droop/weakness, uncontrolled bleeding, or unresponsiveness.</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="tab-profile" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="profileTitle">Health Profile &amp; AI Configuration</h2>
+            <p id="profileSub" class="sub">Stored locally on your Windows PC</p>
+          </div>
+        </header>
+        <form id="profileForm" class="card form-grid">
+          <label><span id="lblFullName">Full Name</span> <input id="profName" type="text" /></label>
+          <label><span id="lblAge">Age</span> <input id="profAge" type="number" min="1" max="120" /></label>
+          <label><span id="lblBlood">Blood Group</span> <input id="profBlood" type="text" placeholder="O+, A+, B+..." /></label>
+          <label><span id="lblAllergies">Known Allergies</span> <input id="profAllergies" type="text" /></label>
+          <label><span id="lblConditions">Chronic Conditions</span> <input id="profConditions" type="text" /></label>
+          <label><span id="lblApiKey">Gemini API Key (Desktop AI Replies)</span> <input id="apiKeyInput" type="password" placeholder="Optional unless GEMINI_API_KEY env is set" /></label>
+          <button id="saveProfileBtn" type="submit" class="primary-btn">Save Profile</button>
+          <span id="profileSavedStatus" class="status-text"></span>
+        </form>
+      </section>
+    </main>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>

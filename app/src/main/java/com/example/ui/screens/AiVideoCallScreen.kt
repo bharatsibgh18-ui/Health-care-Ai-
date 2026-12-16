@@ -52,6 +52,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -95,8 +97,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +115,7 @@ import com.example.ui.theme.SafeMint
 import com.example.ui.theme.tr
 import com.example.ui.theme.trLang
 import com.example.ui.viewmodel.MediAssistViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.io.ByteArrayOutputStream
 import java.util.Locale
@@ -120,6 +126,8 @@ fun AiVideoCallScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val selectedLanguage by viewModel.selectedLanguage.collectAsState()
     val turns by viewModel.videoCallTurns.collectAsState()
@@ -238,32 +246,35 @@ fun AiVideoCallScreen(
 
     // Helper: capture current live video frame as compressed Base64 JPEG (falls back to null smoothly if camera off)
     val captureVideoFrameAndSend: (String) -> Unit = { spokenPrompt ->
-        if (hasCameraPermission && isVideoEnabled) {
-            try {
-                imageCapture.takePicture(
-                    ContextCompat.getMainExecutor(context),
-                    object : ImageCapture.OnImageCapturedCallback() {
-                        override fun onCaptureSuccess(image: ImageProxy) {
-                            val encoded = try {
-                                encodeImageProxyToBase64(image)
-                            } catch (_: Exception) {
-                                null
-                            } finally {
-                                image.close()
+        try {
+            if (hasCameraPermission && isVideoEnabled) {
+                try {
+                    imageCapture.takePicture(
+                        ContextCompat.getMainExecutor(context),
+                        object : ImageCapture.OnImageCapturedCallback() {
+                            override fun onCaptureSuccess(image: ImageProxy) {
+                                val encoded = try {
+                                    encodeImageProxyToBase64(image)
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    runCatching { image.close() }
+                                }
+                                runCatching { viewModel.sendVideoCallMessage(spokenPrompt, encoded) }
                             }
-                            viewModel.sendVideoCallMessage(spokenPrompt, encoded)
-                        }
 
-                        override fun onError(exception: ImageCaptureException) {
-                            viewModel.sendVideoCallMessage(spokenPrompt, null)
+                            override fun onError(exception: ImageCaptureException) {
+                                runCatching { viewModel.sendVideoCallMessage(spokenPrompt, null) }
+                            }
                         }
-                    }
-                )
-            } catch (_: Exception) {
+                    )
+                } catch (_: Throwable) {
+                    viewModel.sendVideoCallMessage(spokenPrompt, null)
+                }
+            } else {
                 viewModel.sendVideoCallMessage(spokenPrompt, null)
             }
-        } else {
-            viewModel.sendVideoCallMessage(spokenPrompt, null)
+        } catch (_: Throwable) {
         }
     }
 
@@ -402,7 +413,12 @@ fun AiVideoCallScreen(
     val listState = rememberLazyListState()
     LaunchedEffect(turns.size) {
         if (turns.isNotEmpty()) {
-            listState.animateScrollToItem(turns.size - 1)
+            try {
+                listState.animateScrollToItem(turns.size - 1)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -736,6 +752,18 @@ fun AiVideoCallScreen(
             }
 
             // Optional Quick Text Input Bar (in case room is noisy or speech service missing)
+            val submitVideoTypedCaption: () -> Unit = {
+                try {
+                    val msg = typedCaption.trim()
+                    if (msg.isNotBlank()) {
+                        try { focusManager.clearFocus(force = true) } catch (_: Throwable) {}
+                        try { keyboardController?.hide() } catch (_: Throwable) {}
+                        typedCaption = ""
+                        captureVideoFrameAndSend(msg)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
             AnimatedVisibility(visible = showTextComposer) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -751,17 +779,14 @@ fun AiVideoCallScreen(
                             focusedBorderColor = SafeMint,
                             unfocusedBorderColor = Color.White.copy(alpha = 0.4f)
                         ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submitVideoTypedCaption() }),
+                        singleLine = true,
                         modifier = Modifier.weight(1f).testTag("video_call_text_input")
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     IconButton(
-                        onClick = {
-                            val msg = typedCaption.trim()
-                            if (msg.isNotBlank()) {
-                                typedCaption = ""
-                                captureVideoFrameAndSend(msg)
-                            }
-                        },
+                        onClick = { submitVideoTypedCaption() },
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -30,11 +31,13 @@ import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -112,6 +115,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase operations
+        com.example.data.firebase.configureAppCheck(this, intent)
         runCatching { enableEdgeToEdge() }
         val initialScreenExtra = runCatching { intent?.getStringExtra(EXTRA_OPEN_SCREEN) }.getOrNull()
         setContent {
@@ -219,65 +224,82 @@ fun MediAssistApp(viewModel: MediAssistViewModel) {
     val selectedLanguage by viewModel.selectedLanguage.collectAsState()
     val context = LocalContext.current
 
-    pendingInAppAlert?.let { alert ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissInAppAlert() },
-            title = { Text(text = alert.title) },
-            text = {
-                Column {
-                    Text(text = alert.message)
-                    if (!alert.scheduledIsoTime.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
+    val showDeveloperPushFallbackAlert = authSession.isDeveloper && pendingInAppAlert != null
+    if (showDeveloperPushFallbackAlert) {
+        pendingInAppAlert?.let { alert ->
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissInAppAlert() },
+                title = { Text(text = alert.title) },
+                text = {
+                    Column {
+                        Text(text = alert.message)
+                        if (!alert.scheduledIsoTime.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = tr(
+                                    "Scheduled (ISO): ${alert.scheduledIsoTime}",
+                                    "શેડ્યૂલ સમય (ISO): ${alert.scheduledIsoTime}",
+                                    "शेड्यूल समय (ISO): ${alert.scheduledIsoTime}"
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = tr(
-                                "Scheduled (ISO): ${alert.scheduledIsoTime}",
-                                "શેડ્યૂલ સમય (ISO): ${alert.scheduledIsoTime}",
-                                "शेड्यूल समय (ISO): ${alert.scheduledIsoTime}"
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            text = alert.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = alert.reason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.dismissInAppAlert() },
-                    modifier = Modifier.testTag("dismiss_offline_in_app_alert_btn")
-                ) {
-                    Text(tr("OK", "બરાબર", "ठीक है"))
-                }
-            },
-            modifier = Modifier.testTag("offline_in_app_alert_dialog")
-        )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { viewModel.dismissInAppAlert() },
+                        modifier = Modifier.testTag("dismiss_offline_in_app_alert_btn")
+                    ) {
+                        Text(tr("OK", "બરાબર", "ठीक है"))
+                    }
+                },
+                modifier = Modifier.testTag("offline_in_app_alert_dialog")
+            )
+        }
     }
 
     // Global Public App Upgrade Dialog pushed by Developer to ALL users
     val shouldShowPublicUpgradeDialog = devAppConfig.upgradePublished &&
         currentScreen != AppScreen.DEVELOPER_CONSOLE &&
-        (devAppConfig.upgradeMandatory || dismissedUpgradeVersion < devAppConfig.configVersion)
+        dismissedUpgradeVersion < devAppConfig.configVersion
 
-    if (shouldShowPublicUpgradeDialog && pendingInAppAlert == null) {
-        val canDismiss = !devAppConfig.upgradeMandatory || authSession.isDeveloper
+    if (shouldShowPublicUpgradeDialog && !showDeveloperPushFallbackAlert) {
         AlertDialog(
             onDismissRequest = {
-                if (canDismiss) {
-                    viewModel.dismissUpgradeDialog(devAppConfig.configVersion)
-                }
+                viewModel.dismissUpgradeDialog(devAppConfig.configVersion)
             },
             icon = {
-                Icon(
-                    imageVector = Icons.Default.SystemUpdate,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp)
-                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .align(Alignment.Center)
+                    )
+                    IconButton(
+                        onClick = { viewModel.dismissUpgradeDialog(devAppConfig.configVersion) },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(48.dp)
+                            .testTag("user_close_upgrade_dialog_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = tr("Close", "બંધ કરો", "बंद करें"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             },
             title = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -330,9 +352,9 @@ fun MediAssistApp(viewModel: MediAssistViewModel) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = tr(
-                                "Required Upgrade • Please download to stay up to date.",
-                                "જરૂરી અપગ્રેડ • કૃપા કરીને નવું વર્ઝન ડાઉનલોડ કરો.",
-                                "अनिवार्य अपग्रेड • कृपया नया संस्करण डाउनलोड करें।"
+                                "Recommended Upgrade • Tap Download Upgrade or close (✕) to skip for now.",
+                                "મહત્વપૂર્ણ અપગ્રેડ • અત્યારે ન કરવું હોય તો ✕ દબાવીને બંધ કરી શકો છો.",
+                                "महत्वपूर्ण अपग्रेड • अभी न करना चाहें तो ✕ दबाकर बंद कर सकते हैं।"
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
@@ -364,16 +386,14 @@ fun MediAssistApp(viewModel: MediAssistViewModel) {
                     )
                 }
             },
-            dismissButton = if (canDismiss) {
-                {
-                    OutlinedButton(
-                        onClick = { viewModel.dismissUpgradeDialog(devAppConfig.configVersion) },
-                        modifier = Modifier.testTag("user_dismiss_upgrade_btn")
-                    ) {
-                        Text(tr("Later", "પછીથી", "बाद में"))
-                    }
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { viewModel.dismissUpgradeDialog(devAppConfig.configVersion) },
+                    modifier = Modifier.testTag("user_dismiss_upgrade_btn")
+                ) {
+                    Text(tr("Later", "પછીથી", "बाद में"))
                 }
-            } else null,
+            },
             modifier = Modifier.testTag("user_app_upgrade_dialog")
         )
     }

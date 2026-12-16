@@ -1,0 +1,12 @@
+@echo off
+cd /d "%~dp0"
+echo Installing Windows desktop build dependencies...
+call npm install
+if errorlevel 1 exit /b 1
+echo Building standalone Windows NSIS installer (.exe)...
+call npm run dist:win
+if errorlevel 1 exit /b 1
+if not exist "..\app" mkdir "..\app"
+copy /Y "dist\Health_Care_AI.exe" "..\app\Health_Care_AI.exe" >nul
+if errorlevel 1 exit /b 1
+echo Build complete! Installer copied to ..\app\Health_Care_AI.exe

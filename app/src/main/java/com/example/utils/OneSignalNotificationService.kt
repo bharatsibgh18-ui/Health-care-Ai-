@@ -172,11 +172,8 @@ object OneSignalNotificationService {
             val network = cm.activeNetwork ?: return false
             val capabilities = cm.getNetworkCapabilities(network) ?: return false
             capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
-        } catch (_: Exception) {
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+        } catch (_: Throwable) {
             false
         }
     }
@@ -264,7 +261,7 @@ object OneSignalNotificationService {
                     title = title,
                     message = message,
                     scheduledIsoTime = scheduledIso,
-                    reason = "OneSignal keys not yet set — showing in-app alert & local device alarm. Add ONESIGNAL_APP_ID & ONESIGNAL_REST_API_KEY in Profile > OneSignal Settings.",
+                    reason = "Background push notifications are disabled for standard users; local device alarm & in-app alert active.",
                     isOffline = false
                 ).also { _pendingInAppAlert.value = it }
             } else {

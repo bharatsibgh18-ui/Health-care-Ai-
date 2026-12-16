@@ -327,7 +327,9 @@ fun EhrAutomationPane(
                     }
 
                     AssistChip(
-                        onClick = {},
+                        onClick = {
+                            Toast.makeText(context, rec.medicationsDetected, Toast.LENGTH_SHORT).show()
+                        },
                         label = { Text(tr("Rx Detected: ${rec.medicationsDetected}", "દવા: ${rec.medicationsDetected}", "दवा: ${rec.medicationsDetected}")) }
                     )
 

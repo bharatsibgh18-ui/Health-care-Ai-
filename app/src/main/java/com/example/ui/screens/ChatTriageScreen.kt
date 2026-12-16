@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
@@ -62,6 +64,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.R
 import com.example.ui.theme.ThemeMode
@@ -96,10 +99,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -140,6 +146,7 @@ fun ChatTriageScreen(
     val messages by viewModel.messages.collectAsState()
     val inputText by viewModel.inputText.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val streamingResponseText by viewModel.streamingResponseText.collectAsState()
     val emergencyTriggered by viewModel.emergencyAlertTriggered.collectAsState()
     val isSpeaking by viewModel.isSpeaking.collectAsState()
     val speakingMessageId by viewModel.speakingMessageId.collectAsState()
@@ -151,7 +158,9 @@ fun ChatTriageScreen(
 
     val selectedImageUri by viewModel.selectedImageUri.collectAsState()
     val devAppConfig by viewModel.devAppConfig.collectAsState()
+    val dismissedUpgradeBannerVersion by viewModel.dismissedUpgradeBannerConfigVersion.collectAsState()
     val retryableQuery by viewModel.retryableQuery.collectAsState()
+    val retryableErrorIsNetwork by viewModel.retryableErrorIsNetwork.collectAsState()
     val todayWaterMl by viewModel.todayTotalWaterMl.collectAsState()
     val waterTargetMl by viewModel.waterTargetMl.collectAsState()
     val todayStepRecord by viewModel.todayStepRecord.collectAsState()
@@ -162,6 +171,8 @@ fun ChatTriageScreen(
     val mealNutritionLogs by viewModel.mealNutritionLogs.collectAsState()
     val dailyCalorieTarget by viewModel.dailyCalorieTarget.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     val homeTodaySteps = todayStepRecord?.steps ?: 0
     val homeStepTarget = todayStepRecord?.targetSteps ?: 8000
@@ -550,7 +561,48 @@ fun ChatTriageScreen(
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            try {
+                listState.animateScrollToItem(messages.size - 1)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    val submitSymptomInput: () -> Unit = {
+        try {
+            if (isListening) {
+                try {
+                    speechRecognizer?.stopListening()
+                } catch (_: Throwable) {
+                }
+                isListening = false
+            }
+            // Release physical/IME composition before ViewModel mutates inputText = "" (prevents BlueStacks crash)
+            try {
+                focusManager.clearFocus(force = true)
+            } catch (_: Throwable) {
+            }
+            try {
+                keyboardController?.hide()
+            } catch (_: Throwable) {
+            }
+            viewModel.sendMessage(symptomDetails = attachedContext)
+            attachedContext = null
+        } catch (t: Throwable) {
+            android.util.Log.e("ChatTriageScreen", "Failed submitting symptom input", t)
+            com.example.utils.DevLogger.e("ChatUI", "Input submission error: ${t.message}")
+            android.widget.Toast.makeText(
+                context,
+                trLang(
+                    selectedLanguage,
+                    "Unable to submit right now. Please try again.",
+                    "હાલમાં મોકલી શકાયું નથી. કૃપા કરીને ફરી પ્રયાસ કરો.",
+                    "अभी भेजने में समस्या आई। कृपया पुनः प्रयास करें।"
+                ),
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -1520,14 +1572,14 @@ fun ChatTriageScreen(
                 }
             }
 
-            // Live Published App Upgrade Banner (pushed by Developer -> visible to ALL users with Download Upgrade)
-            if (devAppConfig.upgradePublished) {
+            // Live Published App Upgrade Banner (pushed by Developer -> visible to ALL users with Download Upgrade & X Close button)
+            if (devAppConfig.upgradePublished && dismissedUpgradeBannerVersion < devAppConfig.configVersion) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth().testTag("home_app_upgrade_banner")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -1556,7 +1608,7 @@ fun ChatTriageScreen(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Button(
                             onClick = {
                                 com.example.utils.AppUpgradeDownloadHelper.openUpgradeDownload(
@@ -1574,6 +1626,19 @@ fun ChatTriageScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.dismissUpgradeBanner(devAppConfig.configVersion) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("home_banner_close_upgrade_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = tr("Close", "બંધ કરો", "बंद करें"),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -1727,28 +1792,70 @@ fun ChatTriageScreen(
                         }
 
                         if (isLoading) {
-                            item {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = tr(
-                                            "Health Care AI is evaluating your symptoms...",
-                                            "AI તમારા લક્ષણોની તપાસ કરી રહ્યું છે...",
-                                            "AI आपके लक्षणों का मूल्यांकन कर रहा है..."
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                            if (streamingResponseText.isNotBlank()) {
+                                item(key = "streaming_ai_bubble") {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                            .testTag("streaming_ai_response_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = tr(
+                                                        "Health Care AI • Writing...",
+                                                        "Health Care AI • જવાબ લખી રહ્યું છે...",
+                                                        "Health Care AI • उत्तर लिख रहा है..."
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            Text(
+                                                text = streamingResponseText,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                item(key = "loading_ai_indicator") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = tr(
+                                                "Health Care AI is evaluating your question...",
+                                                "AI તમારા પ્રશ્નનો સચોટ જવાબ તૈયાર કરી રહ્યું છે...",
+                                                "AI आपके प्रश्न का सटीक उत्तर तैयार कर रहा है..."
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1756,7 +1863,7 @@ fun ChatTriageScreen(
                 }
             }
 
-            // One-tap Retry bar when slow internet interrupted Q&A
+            // One-tap Retry bar when AI request was interrupted
             if (retryableQuery != null && !isLoading) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
@@ -1768,11 +1875,19 @@ fun ChatTriageScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = tr(
-                                "Slow connection interrupted AI reply.",
-                                "ઇન્ટરનેટ ધીમું હોવાથી જવાબ અટક્યો.",
-                                "धीमे इंटरनेट के कारण उत्तर रुका।"
-                            ),
+                            text = if (retryableErrorIsNetwork) {
+                                tr(
+                                    "Slow connection interrupted AI reply.",
+                                    "ઇન્ટરનેટ ધીમું હોવાથી જવાબ અટક્યો.",
+                                    "धीमे इंटरनेट के कारण उत्तर रुका।"
+                                )
+                            } else {
+                                tr(
+                                    "AI reply was interrupted. Tap Retry.",
+                                    "AI જવાબ પૂરો થયો નહીં. ફરી પ્રયાસ કરો.",
+                                    "AI उत्तर पूरा नहीं हो सका। पुनः प्रयास करें।"
+                                )
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             fontWeight = FontWeight.SemiBold,
@@ -1780,7 +1895,12 @@ fun ChatTriageScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
-                            onClick = { viewModel.retryLastQuery() },
+                            onClick = {
+                                try {
+                                    viewModel.retryLastQuery()
+                                } catch (_: Throwable) {
+                                }
+                            },
                             shape = RoundedCornerShape(20.dp),
                             modifier = Modifier.height(48.dp).testTag("retry_last_query_btn")
                         ) {
@@ -1799,7 +1919,12 @@ fun ChatTriageScreen(
             if (messages.isNotEmpty()) {
                 QuickSymptomChipsRow(
                     onSelect = { symptom ->
-                        viewModel.sendMessage(symptom)
+                        try {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            viewModel.sendMessage(symptom)
+                        } catch (_: Throwable) {
+                        }
                     }
                 )
             }
@@ -2053,6 +2178,8 @@ fun ChatTriageScreen(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
                         ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submitSymptomInput() }),
                         maxLines = 4
                     )
 
@@ -2061,20 +2188,24 @@ fun ChatTriageScreen(
                     // 4. Voice Input (SpeechRecognizer) Microphone Icon next to Send button
                     IconButton(
                         onClick = {
-                            if (isListening) {
-                                speechRecognizer?.stopListening()
-                                isListening = false
-                            } else {
-                                val hasAudioPermission = androidx.core.content.ContextCompat.checkSelfPermission(
-                                    context,
-                                    android.Manifest.permission.RECORD_AUDIO
-                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-
-                                if (hasAudioPermission) {
-                                    startVoiceListening()
+                            try {
+                                if (isListening) {
+                                    try { speechRecognizer?.stopListening() } catch (_: Throwable) {}
+                                    isListening = false
                                 } else {
-                                    audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                    val hasAudioPermission = androidx.core.content.ContextCompat.checkSelfPermission(
+                                        context,
+                                        android.Manifest.permission.RECORD_AUDIO
+                                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+                                    if (hasAudioPermission) {
+                                        startVoiceListening()
+                                    } else {
+                                        audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                    }
                                 }
+                            } catch (_: Throwable) {
+                                isListening = false
                             }
                         },
                         modifier = Modifier
@@ -2101,14 +2232,7 @@ fun ChatTriageScreen(
 
                     // 5. Send Button
                     FloatingActionButton(
-                        onClick = {
-                            if (isListening) {
-                                speechRecognizer?.stopListening()
-                                isListening = false
-                            }
-                            viewModel.sendMessage(symptomDetails = attachedContext)
-                            attachedContext = null
-                        },
+                        onClick = { submitSymptomInput() },
                         shape = CircleShape,
                         elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
                         containerColor = MaterialTheme.colorScheme.primary,

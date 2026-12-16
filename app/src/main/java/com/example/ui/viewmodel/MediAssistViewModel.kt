@@ -19,6 +19,8 @@ import com.example.data.local.UserProfileEntity
 import com.example.data.local.WaterLogEntity
 import com.example.data.repository.TriageRepository
 import com.example.utils.WaterReminderNotificationHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -102,6 +104,9 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _retryableQuery = MutableStateFlow<Pair<String, SymptomDetails?>?>(null)
     val retryableQuery: StateFlow<Pair<String, SymptomDetails?>?> = _retryableQuery.asStateFlow()
+
+    private val _retryableErrorIsNetwork = MutableStateFlow(true)
+    val retryableErrorIsNetwork: StateFlow<Boolean> = _retryableErrorIsNetwork.asStateFlow()
 
     private fun <T> Flow<T>.safeStateIn(initialValue: T): StateFlow<T> =
         this.catch { emit(initialValue) }.stateIn(
@@ -514,14 +519,23 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                         val queued = pendingSpeechRequest
                         pendingSpeechRequest = null
                         if (queued != null && _autoSpeakEnabled.value) {
-                            speakText(queued.first, queued.second)
+                            viewModelScope.launch(Dispatchers.Main) {
+                                try {
+                                    speakText(queued.first, queued.second)
+                                } catch (_: Throwable) {
+                                    _isSpeaking.value = false
+                                    _speakingMessageId.value = null
+                                }
+                            }
                         }
-                    } catch (_: Exception) {
+                    } catch (_: Throwable) {
                         _isTtsReady.value = false
                     }
+                } else {
+                    _isTtsReady.value = false
                 }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             textToSpeech = null
             _isTtsReady.value = false
         }
@@ -591,6 +605,9 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
+    private val _streamingResponseText = MutableStateFlow("")
+    val streamingResponseText: StateFlow<String> = _streamingResponseText.asStateFlow()
 
     private val _emergencyAlertTriggered = MutableStateFlow(false)
     val emergencyAlertTriggered: StateFlow<Boolean> = _emergencyAlertTriggered.asStateFlow()
@@ -951,126 +968,194 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         _emergencyAlertTriggered.value = true
     }
 
+    private fun buildFriendlyAiFailureText(lang: String, err: Throwable): Pair<Boolean, String> {
+        val isNetworkError = com.example.data.firebase.FirebaseAiEngine.isActualNetworkFailure(err)
+        val isAppCheckError = com.example.data.firebase.FirebaseAiEngine.isAppCheckFailure(err)
+        val rawDetail = com.example.data.firebase.FirebaseAiEngine.formatReadableError(err)
+            .takeIf { it.isNotBlank() }
+            ?.take(160)
+        val detailSuffix = if (rawDetail != null) "\n($rawDetail)" else ""
+
+        val message = when {
+            isAppCheckError -> trLang(
+                lang,
+                "⏳ App security verification (Firebase App Check) was rejected for this build. Please ensure Google Play Services is active or update the app, then tap 'Retry'.$detailSuffix",
+                "⏳ આ બિલ્ડ માટે સુરક્ષા ચકાસણી (Firebase App Check) અસ્વીકાર થઈ છે. કૃપા કરીને Google Play Services તપાસો અથવા એપ અપડેટ કરી 'Retry' દબાવો.$detailSuffix",
+                "⏳ इस बिल्ड के लिए सुरक्षा सत्यापन (Firebase App Check) अस्वीकार हुआ है। कृपया Google Play Services जांचें या ऐप अपडेट करके 'Retry' दबाएं।$detailSuffix"
+            )
+            isNetworkError -> trLang(
+                lang,
+                "⏳ Connection timed out or network was interrupted while contacting Health Care AI. Please check your connection and tap 'Retry' below.$detailSuffix",
+                "⏳ Health Care AI સાથે સંપર્ક દરમિયાન ઇન્ટરનેટ ધીમું પડ્યું અથવા સમય સમાપ્ત થયો. કૃપા કરીને નેટવર્ક ચકાસી નીચે 'ફરી પ્રયાસ કરો (Retry)' દબાવો.$detailSuffix",
+                "⏳ Health Care AI से संपर्क करते समय नेटवर्क बाधित हुआ या समय समाप्त हो गया। कृपया कनेक्शन जांचकर नीचे 'पुनः प्रयास करें (Retry)' दबाएं।$detailSuffix"
+            )
+            else -> trLang(
+                lang,
+                "⏳ Health Care AI encountered a service error while generating a reply. Tap 'Retry' below to try again.$detailSuffix",
+                "⏳ જવાબ બનાવતી વખતે Health Care AI સેવામાં તકનીકી ભૂલ આવી. ફરી પ્રયાસ કરવા માટે નીચે 'Retry' દબાવો.$detailSuffix",
+                "⏳ उत्तर बनाते समय Health Care AI सेवा में तकनीकी त्रुटि आई। पुनः प्रयास करने के लिए नीचे 'Retry' दबाएं।$detailSuffix"
+            )
+        }
+        return isNetworkError to message
+    }
+
     fun sendMessage(
         overrideText: String? = null,
         symptomDetails: SymptomDetails? = null
     ) {
-        val messageText = overrideText ?: _inputText.value.trim()
-        val currentImageUri = _selectedImageUri.value
-        val currentImageBase64 = _selectedImageBase64.value
-        val currentImageMime = _selectedImageMimeType.value ?: "image/jpeg"
+        try {
+            val messageText = (overrideText ?: _inputText.value).trim()
+            val currentImageUri = _selectedImageUri.value
+            val currentImageBase64 = _selectedImageBase64.value
+            val currentImageMime = _selectedImageMimeType.value ?: "image/jpeg"
 
-        // Allow sending if text is present OR an image is attached
-        if (messageText.isBlank() && currentImageBase64.isNullOrBlank()) return
+            // Allow sending if text is present OR an image is attached
+            if (messageText.isBlank() && currentImageBase64.isNullOrBlank()) return
 
-        val lang = _selectedLanguage.value
-        val userPrompt = if (messageText.isBlank() && !currentImageBase64.isNullOrBlank()) {
-            trLang(
-                lang,
-                "Please visually evaluate and clinically analyze this attached medical/symptom image.",
-                "કૃપા કરીને આ જોડેલા મેડિકલ/લક્ષણના ફોટાનું ધ્યાનપૂર્વક વિશ્લેષણ કરો.",
-                "कृपया इस संलग्न मेडिकल/लक्षण फ़ोटो का ध्यानपूर्वक विश्लेषण करें।"
-            )
-        } else {
-            messageText
-        }
-
-        val formattedMessage = if (symptomDetails != null) {
-            """
-                $userPrompt
-                [Clinical Context Attached: Severity: ${symptomDetails.severity}/10, Duration: ${symptomDetails.duration}, Location: ${symptomDetails.location}, Associated: ${if (symptomDetails.associatedSymptoms.isNotBlank()) symptomDetails.associatedSymptoms else "None"}]
-            """.trimIndent()
-        } else {
-            userPrompt
-        }
-
-        val isEmergency = repository.isEmergencyText(userPrompt)
-        if (isEmergency) {
-            _emergencyAlertTriggered.value = true
-        }
-
-        val userMessageEntity = ChatMessageEntity(
-            sender = "USER",
-            text = formattedMessage,
-            isEmergencyAlert = isEmergency,
-            imageUri = currentImageUri,
-            imageMimeType = if (currentImageUri != null) currentImageMime else null
-        )
-
-        _inputText.value = ""
-        clearSelectedImage()
-        _retryableQuery.value = null
-        _isLoading.value = true
-
-        viewModelScope.launch {
-            repository.saveMessage(userMessageEntity)
-
-            val currentHistory = messages.value
-            val currentProf = userProfile.value
-
-            val result = repository.sendTriageQuery(
-                userMessage = formattedMessage,
-                recentHistory = currentHistory,
-                userProfile = currentProf,
-                imageBase64 = currentImageBase64,
-                imageMimeType = currentImageMime
-            )
-
-            result.onSuccess { responseText ->
-                _retryableQuery.value = null
-                val responseIsEmergency = isEmergency || repository.isEmergencyResponse(responseText)
-                if (responseIsEmergency) {
-                    _emergencyAlertTriggered.value = true
-                }
-
-                val aiMessageEntity = ChatMessageEntity(
-                    sender = "AI",
-                    text = responseText,
-                    isEmergencyAlert = responseIsEmergency
+            val lang = _selectedLanguage.value
+            val userPrompt = if (messageText.isBlank() && !currentImageBase64.isNullOrBlank()) {
+                trLang(
+                    lang,
+                    "Please visually evaluate and clinically analyze this attached medical/symptom image.",
+                    "કૃપા કરીને આ જોડેલા મેડિકલ/લક્ષણના ફોટાનું ધ્યાનપૂર્વક વિશ્લેષણ કરો.",
+                    "कृपया इस संलग्न मेडिकल/लक्षण फ़ोटो का ध्यानपूर्वक विश्लेषण करें।"
                 )
-                val savedMessageId = repository.saveMessage(aiMessageEntity)
-
-                if (_autoSpeakEnabled.value) {
-                    explainRemedyAloud(aiMessageEntity.copy(id = savedMessageId))
-                }
-
-                // Save or update as a triage session entry in Room
-                val specialist = extractSpecialist(responseText)
-                val newSession = TriageSessionEntity(
-                    primarySymptom = messageText.take(100),
-                    severity = symptomDetails?.severity ?: 5,
-                    duration = symptomDetails?.duration ?: "Recent",
-                    emergencyFlagged = responseIsEmergency,
-                    recommendedSpecialist = specialist,
-                    summary = responseText.take(200) + "..."
-                )
-                repository.saveSession(newSession)
-
-                // Also persist symptom into Room database for long-term health tracking
-                val symptomLog = SymptomLogEntity(
-                    symptomTitle = messageText.take(80),
-                    severity = symptomDetails?.severity ?: 5,
-                    bodyLocation = symptomDetails?.location ?: "General",
-                    duration = symptomDetails?.duration ?: "Recent",
-                    notesOrTriggers = symptomDetails?.associatedSymptoms ?: "",
-                    status = "Ongoing"
-                )
-                repository.saveSymptomLog(symptomLog)
-            }.onFailure { _ ->
-                _retryableQuery.value = formattedMessage to symptomDetails
-                val fallbackMessage = ChatMessageEntity(
-                    sender = "AI",
-                    text = trLang(
-                        _selectedLanguage.value,
-                        "⏳ Internet connection appears slow or unstable, so no guessed answer was generated. Please check your network and tap 'Retry' below.",
-                        "⏳ ઇન્ટરનેટ ખૂબ ધીમું અથવા બંધ હોવાથી AI જવાબ મેળવી શકાયો નથી (ખોટો અંદાજિત જવાબ આપ્યો નથી). કૃપા કરીને નેટવર્ક ચકાસી નીચે 'ફરી પ્રયાસ કરો (Retry)' દબાવો.",
-                        "⏳ इंटरनेट धीमा या बंद होने के कारण सही AI उत्तर नहीं मिल सका (गलत अनुमानित जवाब नहीं दिया गया है)। कृपया नीचे 'पुनः प्रयास करें (Retry)' दबाएं।"
-                    ),
-                    isEmergencyAlert = false
-                )
-                repository.saveMessage(fallbackMessage)
+            } else {
+                messageText
             }
 
+            val formattedMessage = if (symptomDetails != null) {
+                """
+                    $userPrompt
+                    [Clinical Context Attached: Severity: ${symptomDetails.severity}/10, Duration: ${symptomDetails.duration}, Location: ${symptomDetails.location}, Associated: ${if (symptomDetails.associatedSymptoms.isNotBlank()) symptomDetails.associatedSymptoms else "None"}]
+                """.trimIndent()
+            } else {
+                userPrompt
+            }
+
+            val isEmergency = runCatching { repository.isEmergencyText(userPrompt) }.getOrDefault(false)
+            if (isEmergency) {
+                _emergencyAlertTriggered.value = true
+            }
+
+            val userMessageEntity = ChatMessageEntity(
+                sender = "USER",
+                text = formattedMessage,
+                isEmergencyAlert = isEmergency,
+                imageUri = currentImageUri,
+                imageMimeType = if (currentImageUri != null) currentImageMime else null
+            )
+
+            _inputText.value = ""
+            clearSelectedImage()
+            _retryableQuery.value = null
+            _streamingResponseText.value = ""
+            _isLoading.value = true
+
+            viewModelScope.launch {
+                try {
+                    val historyBeforeCurrent = runCatching { messages.value }.getOrDefault(emptyList())
+                    runCatching { repository.saveMessage(userMessageEntity) }
+
+                    val currentProf = runCatching { userProfile.value }.getOrNull()
+
+                    val result = repository.sendTriageQuery(
+                        userMessage = formattedMessage,
+                        recentHistory = historyBeforeCurrent,
+                        userProfile = currentProf,
+                        imageBase64 = currentImageBase64,
+                        imageMimeType = currentImageMime,
+                        selectedLanguage = _selectedLanguage.value,
+                        onStreamingChunk = { partialText ->
+                            _streamingResponseText.value = partialText
+                        }
+                    )
+
+                    _streamingResponseText.value = ""
+
+                    result.onSuccess { responseText ->
+                        _retryableQuery.value = null
+                        val responseIsEmergency = isEmergency || runCatching { repository.isEmergencyResponse(responseText) }.getOrDefault(false)
+                        if (responseIsEmergency) {
+                            _emergencyAlertTriggered.value = true
+                        }
+
+                        val aiMessageEntity = ChatMessageEntity(
+                            sender = "AI",
+                            text = responseText,
+                            isEmergencyAlert = responseIsEmergency
+                        )
+                        val savedMessageId = runCatching { repository.saveMessage(aiMessageEntity) }.getOrDefault(0L)
+
+                        if (_autoSpeakEnabled.value) {
+                            runCatching { explainRemedyAloud(aiMessageEntity.copy(id = savedMessageId)) }
+                        }
+
+                        // Save or update as a triage session entry in Room
+                        runCatching {
+                            val specialist = extractSpecialist(responseText)
+                            val newSession = TriageSessionEntity(
+                                primarySymptom = messageText.take(100),
+                                severity = symptomDetails?.severity ?: 5,
+                                duration = symptomDetails?.duration ?: "Recent",
+                                emergencyFlagged = responseIsEmergency,
+                                recommendedSpecialist = specialist,
+                                summary = responseText.take(200) + "..."
+                            )
+                            repository.saveSession(newSession)
+                        }
+
+                        // Also persist symptom into Room database for long-term health tracking
+                        runCatching {
+                            val symptomLog = SymptomLogEntity(
+                                symptomTitle = messageText.take(80),
+                                severity = symptomDetails?.severity ?: 5,
+                                bodyLocation = symptomDetails?.location ?: "General",
+                                duration = symptomDetails?.duration ?: "Recent",
+                                notesOrTriggers = symptomDetails?.associatedSymptoms ?: "",
+                                status = "Ongoing"
+                            )
+                            repository.saveSymptomLog(symptomLog)
+                        }
+                    }.onFailure { err ->
+                        android.util.Log.e("MediAssistVM", "AI triage query failed", err)
+                        com.example.utils.DevLogger.e("MediAssistAI", "Query failed: ${err.localizedMessage ?: err.message}")
+                        val (isNetErr, friendlyText) = buildFriendlyAiFailureText(_selectedLanguage.value, err)
+                        _retryableErrorIsNetwork.value = isNetErr
+                        _retryableQuery.value = formattedMessage to symptomDetails
+                        val errorMessage = ChatMessageEntity(
+                            sender = "AI",
+                            text = friendlyText,
+                            isEmergencyAlert = false
+                        )
+                        runCatching { repository.saveMessage(errorMessage) }
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    android.util.Log.e("MediAssistVM", "Unexpected failure while submitting message", t)
+                    com.example.utils.DevLogger.e("MediAssistAI", "Unhandled submit Throwable: ${t.message}")
+                    val (isNetErr, friendlyText) = buildFriendlyAiFailureText(_selectedLanguage.value, t)
+                    _retryableErrorIsNetwork.value = isNetErr
+                    _retryableQuery.value = formattedMessage to symptomDetails
+                    runCatching {
+                        repository.saveMessage(
+                            ChatMessageEntity(
+                                sender = "AI",
+                                text = friendlyText,
+                                isEmergencyAlert = false
+                            )
+                        )
+                    }
+                } finally {
+                    _streamingResponseText.value = ""
+                    _isLoading.value = false
+                }
+            }
+        } catch (t: Throwable) {
+            android.util.Log.e("MediAssistVM", "Error preparing chat message submission", t)
+            com.example.utils.DevLogger.e("MediAssistAI", "Submit preparation failed: ${t.message}")
+            _streamingResponseText.value = ""
             _isLoading.value = false
         }
     }
@@ -1218,70 +1303,70 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                 .sortedWith(
                     compareByDescending<Voice> { it.locale?.country.equals(targetLocale.country, ignoreCase = true) }
                         .thenByDescending { it.quality }
-                        .thenBy { it.isNetworkConnectionRequired } // Prefer crystal-clear fast local neural voices first, else best quality
+                        .thenBy { it.isNetworkConnectionRequired }
                         .thenByDescending { it.name.contains("local", ignoreCase = true) || it.name.contains("neural", ignoreCase = true) }
                 )
                 .firstOrNull()
             if (best != null) {
                 tts.voice = best
             }
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
     }
 
     fun speakText(text: String, messageId: Long? = null) {
-        stopSpeaking()
-        initTextToSpeech(getApplication())
-
-        val cleaned = cleanTextForSpeech(text)
-        if (cleaned.isBlank()) return
-
-        val tts = textToSpeech
-        if (tts == null || !_isTtsReady.value) {
-            pendingSpeechRequest = text to messageId
-            _speakingMessageId.value = null
-            _isSpeaking.value = false
-            return
-        }
-
-        val locale = detectLocaleForText(cleaned)
-        var resolvedLocale = locale
         try {
-            val avail = tts.isLanguageAvailable(locale)
-            if (avail >= TextToSpeech.LANG_AVAILABLE) {
-                tts.language = locale
-            } else {
-                val hiLocale = Locale.forLanguageTag("hi-IN")
-                val hiAvail = tts.isLanguageAvailable(hiLocale)
-                if (hiAvail >= TextToSpeech.LANG_AVAILABLE) {
-                    tts.language = hiLocale
-                    resolvedLocale = hiLocale
-                } else {
-                    resolvedLocale = Locale.getDefault()
-                    tts.language = resolvedLocale
-                }
+            stopSpeaking()
+            initTextToSpeech(getApplication())
+
+            val cleaned = cleanTextForSpeech(text)
+            if (cleaned.isBlank()) return
+
+            val tts = textToSpeech
+            if (tts == null || !_isTtsReady.value) {
+                pendingSpeechRequest = text to messageId
+                _speakingMessageId.value = null
+                _isSpeaking.value = false
+                return
             }
-            selectBestVoiceForLocale(tts, resolvedLocale)
-            tts.setSpeechRate(if (resolvedLocale.language == "en") 0.98f else 0.94f)
-            tts.setPitch(1.04f)
-            tts.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-        } catch (_: Exception) {
-            try {
-                tts.language = Locale.getDefault()
-            } catch (_: Exception) {}
-        }
 
-        _speakingMessageId.value = messageId
-        val utteranceId = "msg_${messageId ?: System.currentTimeMillis()}"
-        val params = Bundle().apply {
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-        }
-        try {
+            val locale = detectLocaleForText(cleaned)
+            var resolvedLocale = locale
+            try {
+                val avail = tts.isLanguageAvailable(locale)
+                if (avail >= TextToSpeech.LANG_AVAILABLE) {
+                    tts.language = locale
+                } else {
+                    val hiLocale = Locale.forLanguageTag("hi-IN")
+                    val hiAvail = tts.isLanguageAvailable(hiLocale)
+                    if (hiAvail >= TextToSpeech.LANG_AVAILABLE) {
+                        tts.language = hiLocale
+                        resolvedLocale = hiLocale
+                    } else {
+                        resolvedLocale = Locale.getDefault()
+                        tts.language = resolvedLocale
+                    }
+                }
+                selectBestVoiceForLocale(tts, resolvedLocale)
+                tts.setSpeechRate(if (resolvedLocale.language == "en") 0.98f else 0.94f)
+                tts.setPitch(1.04f)
+                tts.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+            } catch (_: Throwable) {
+                try {
+                    tts.language = Locale.getDefault()
+                } catch (_: Throwable) {}
+            }
+
+            _speakingMessageId.value = messageId
+            val utteranceId = "msg_${messageId ?: System.currentTimeMillis()}"
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+            }
             val result = tts.speak(cleaned, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
             if (result == TextToSpeech.SUCCESS) {
                 _isSpeaking.value = true
@@ -1289,15 +1374,20 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                 _speakingMessageId.value = null
                 _isSpeaking.value = false
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             _speakingMessageId.value = null
             _isSpeaking.value = false
         }
     }
 
     fun explainRemedyAloud(message: ChatMessageEntity) {
-        val remedyText = extractRemedyForSpeech(message.text)
-        speakText(remedyText, message.id)
+        try {
+            val remedyText = extractRemedyForSpeech(message.text)
+            speakText(remedyText, message.id)
+        } catch (_: Throwable) {
+            _speakingMessageId.value = null
+            _isSpeaking.value = false
+        }
     }
 
     private fun detectLocaleForText(text: String): Locale {
@@ -1306,7 +1396,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
             val candidate = Locale.forLanguageTag(tag)
             val available = try {
                 textToSpeech?.isLanguageAvailable(candidate)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 null
             }
             return if (available != null && available >= TextToSpeech.LANG_AVAILABLE) {
@@ -1367,7 +1457,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         pendingSpeechRequest = null
         try {
             textToSpeech?.stop()
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
         _isSpeaking.value = false
         _speakingMessageId.value = null
     }
@@ -1452,6 +1542,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         targetExternalUserId: String = "",
         enabled: Boolean = true
     ) {
+        if (!_authSession.value.isDeveloper) return
         val updated = com.example.utils.OneSignalNotificationService.saveConfig(
             context = getApplication(),
             appId = appId,
@@ -1466,6 +1557,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         delayMinutes: Int = 1,
         onResult: (String) -> Unit = {}
     ) {
+        if (!_authSession.value.isDeveloper) return
         val app = getApplication<Application>()
         val lang = _selectedLanguage.value
         val scheduledAt = System.currentTimeMillis() + delayMinutes.coerceAtLeast(1) * 60_000L
@@ -1509,7 +1601,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                 is com.example.utils.OneSignalScheduleResult.NotConfiguredFallback ->
                     trLang(
                         lang,
-                        "Enter ONESIGNAL_APP_ID & ONESIGNAL_REST_API_KEY to enable cloud push (in-app alert shown).",
+                        "Enter ONESIGNAL_APP_ID & ONESIGNAL_REST_API_KEY to enable cloud push.",
                         "ક્લાઉડ પુશ માટે ONESIGNAL_APP_ID અને ONESIGNAL_REST_API_KEY દાખલ કરો.",
                         "क्लाउड पुश के लिए ONESIGNAL_APP_ID और ONESIGNAL_REST_API_KEY दर्ज करें।"
                     )
@@ -1545,13 +1637,6 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
             title = title,
             message = msg
         )
-        com.example.utils.OneSignalNotificationService.schedulePushAsync(
-            context = app,
-            title = title,
-            message = msg,
-            scheduledAtMillis = null,
-            extraData = mapOf("reminder_type" to "water_immediate", "screen" to "WATER_REMINDER")
-        )
     }
 
     fun triggerMedicineTestNotification() {
@@ -1569,13 +1654,6 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
             dosage = dosage,
             instruction = instruction,
             timeOfDay = timeOfDay
-        )
-        com.example.utils.OneSignalNotificationService.schedulePushAsync(
-            context = app,
-            title = "💊 Medication Reminder: $name",
-            message = "$dosage • $instruction ($timeOfDay)",
-            scheduledAtMillis = null,
-            extraData = mapOf("reminder_type" to "medicine_immediate", "screen" to "MEDICINE_REMINDER")
         )
     }
 
@@ -2825,21 +2903,45 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                     )
                     _videoCallTurns.value = _videoCallTurns.value + aiTurn
                     if (_autoSpeakEnabled.value) {
-                        speakText(reply, aiTurn.id)
+                        runCatching { speakText(reply, aiTurn.id) }
                     }
-                }.onFailure {
-                    val errMsg = trLang(
-                        lang,
-                        "Your internet is slow right now, so I did not guess an answer. Please wait a moment and speak again.",
-                        "હાલમાં ઇન્ટરનેટ ધીમું હોવાથી ખોટો જવાબ આપ્યો નથી. કૃપા કરીને એક ક્ષણ પછી ફરી બોલો.",
-                        "अभी इंटरनेट धीमा है, इसलिए मैंने गलत अनुमान नहीं लगाया। कृपया एक पल बाद फिर बोलें।"
-                    )
+                }.onFailure { err ->
+                    val isNet = com.example.data.firebase.FirebaseAiEngine.isActualNetworkFailure(err)
+                    val errMsg = if (isNet) {
+                        trLang(
+                            lang,
+                            "Connection was interrupted while contacting AI Doctor. Please wait a moment and try again.",
+                            "AI ડૉક્ટર સાથે સંપર્ક દરમિયાન નેટવર્ક અટક્યું. કૃપા કરીને એક ક્ષણ પછી ફરી પ્રયાસ કરો.",
+                            "AI डॉक्टर से संपर्क करते समय नेटवर्क बाधित हुआ। कृपया एक पल बाद पुनः प्रयास करें।"
+                        )
+                    } else {
+                        trLang(
+                            lang,
+                            "AI Doctor could not respond right now (${com.example.data.firebase.FirebaseAiEngine.formatReadableError(err).take(90)}). Please try again.",
+                            "હાલમાં AI ડૉક્ટર જવાબ આપી શક્યા નથી (${com.example.data.firebase.FirebaseAiEngine.formatReadableError(err).take(90)}). કૃપા કરીને ફરી પ્રયાસ કરો.",
+                            "अभी AI डॉक्टर उत्तर नहीं दे सके (${com.example.data.firebase.FirebaseAiEngine.formatReadableError(err).take(90)})। कृपया पुनः प्रयास करें।"
+                        )
+                    }
                     val errTurn = VideoCallTurn(speaker = "AI", text = errMsg)
                     _videoCallTurns.value = _videoCallTurns.value + errTurn
                     if (_autoSpeakEnabled.value) {
-                        speakText(errMsg, errTurn.id)
+                        runCatching { speakText(errMsg, errTurn.id) }
                     }
                 }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                android.util.Log.e("MediAssistVM", "Video call turn failed unexpectedly", t)
+                val errTurn = VideoCallTurn(
+                    speaker = "AI",
+                    text = trLang(
+                        lang,
+                        "Unable to process video consultation turn right now. Please try again.",
+                        "હાલમાં વિડિયો કન્સલ્ટેશન જવાબ મેળવી શકાયો નથી. ફરી પ્રયાસ કરો.",
+                        "अभी वीडियो परामर्श का उत्तर प्राप्त नहीं हो सका। कृपया पुनः प्रयास करें।"
+                    )
+                )
+                _videoCallTurns.value = _videoCallTurns.value + errTurn
             } finally {
                 _isVideoAiResponding.value = false
             }
@@ -2887,10 +2989,22 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
     )
     val dismissedUpgradeConfigVersion: StateFlow<Int> = _dismissedUpgradeConfigVersion.asStateFlow()
 
+    private val _dismissedUpgradeBannerConfigVersion = MutableStateFlow(
+        runCatching { upgradePrefs.getInt("dismissed_upgrade_banner_config_version", 0) }.getOrDefault(0)
+    )
+    val dismissedUpgradeBannerConfigVersion: StateFlow<Int> = _dismissedUpgradeBannerConfigVersion.asStateFlow()
+
     fun dismissUpgradeDialog(configVersion: Int) {
         _dismissedUpgradeConfigVersion.value = configVersion
         runCatching {
             upgradePrefs.edit().putInt("dismissed_upgrade_config_version", configVersion).apply()
+        }
+    }
+
+    fun dismissUpgradeBanner(configVersion: Int) {
+        _dismissedUpgradeBannerConfigVersion.value = configVersion
+        runCatching {
+            upgradePrefs.edit().putInt("dismissed_upgrade_banner_config_version", configVersion).apply()
         }
     }
 
@@ -3213,7 +3327,13 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
             _devUpgradeStatus.value = "Please enter an upgrade message for users."
             return false
         }
-        val cleanUrl = com.example.utils.AppUpgradeDownloadHelper.normalizeDownloadUrl(downloadUrl) ?: downloadUrl.trim()
+        val trimmedUrl = downloadUrl.trim()
+        val normalizedUrl = com.example.utils.AppUpgradeDownloadHelper.normalizeDownloadUrl(trimmedUrl)
+        if (trimmedUrl.isNotBlank() && normalizedUrl == null) {
+            _devUpgradeStatus.value = "Please enter a valid https:// download link (APK or GitHub Releases URL)."
+            return false
+        }
+        val cleanUrl = normalizedUrl ?: ""
         val current = devAppConfig.value
         val now = System.currentTimeMillis()
         val updated = current.copy(

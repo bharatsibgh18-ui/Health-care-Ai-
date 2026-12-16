@@ -38,7 +38,16 @@ object ApkShareHelper {
                 val oldUnversioned = File(context.cacheDir, "HealthCareAI.apk")
                 if (oldUnversioned.exists()) oldUnversioned.delete()
                 val cachedApk = File(context.cacheDir, apkFileName)
-                sourceFile.copyTo(cachedApk, overwrite = true)
+                sourceFile.inputStream().use { input ->
+                    cachedApk.outputStream().use { out ->
+                        input.copyTo(out, bufferSize = 64 * 1024)
+                        out.flush()
+                    }
+                }
+                if (!cachedApk.exists() || cachedApk.length() != sourceFile.length()) {
+                    cachedApk.delete()
+                    return@withContext Result.failure<Uri>(IllegalStateException("Incomplete APK copy"))
+                }
                 val uri = FileProvider.getUriForFile(
                     context,
                     "${context.packageName}.fileprovider",
@@ -101,6 +110,7 @@ object ApkShareHelper {
         val versionName = com.example.BuildConfig.VERSION_NAME
         val apkFileName = "HealthCareAI_v${versionName}.apk"
         val result = withContext(Dispatchers.IO) {
+            var pendingUri: Uri? = null
             try {
                 val sourceFile = resolveSourceApkFile(context)
                     ?: return@withContext Result.failure<String>(IllegalStateException("Source APK not accessible"))
@@ -114,9 +124,21 @@ object ApkShareHelper {
                     val resolver = context.contentResolver
                     val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                         ?: return@withContext Result.failure<String>(IllegalStateException("Unable to create download file"))
+                    pendingUri = uri
+                    var bytesCopied = 0L
                     resolver.openOutputStream(uri)?.use { out ->
-                        sourceFile.inputStream().use { input -> input.copyTo(out) }
-                    } ?: return@withContext Result.failure<String>(IllegalStateException("Unable to write download file"))
+                        sourceFile.inputStream().use { input ->
+                            bytesCopied = input.copyTo(out, bufferSize = 64 * 1024)
+                            out.flush()
+                        }
+                    } ?: run {
+                        runCatching { resolver.delete(uri, null, null) }
+                        return@withContext Result.failure<String>(IllegalStateException("Unable to write download file"))
+                    }
+                    if (bytesCopied != sourceFile.length()) {
+                        runCatching { resolver.delete(uri, null, null) }
+                        return@withContext Result.failure<String>(IllegalStateException("Incomplete APK export ($bytesCopied / ${sourceFile.length()} bytes)"))
+                    }
                     values.clear()
                     values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
@@ -124,10 +146,22 @@ object ApkShareHelper {
                 } else {
                     val dir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: context.cacheDir
                     val dest = File(dir, apkFileName)
-                    sourceFile.copyTo(dest, overwrite = true)
+                    sourceFile.inputStream().use { input ->
+                        dest.outputStream().use { out ->
+                            input.copyTo(out, bufferSize = 64 * 1024)
+                            out.flush()
+                        }
+                    }
+                    if (!dest.exists() || dest.length() != sourceFile.length()) {
+                        dest.delete()
+                        return@withContext Result.failure<String>(IllegalStateException("Incomplete APK export"))
+                    }
                     Result.success(dest.absolutePath)
                 }
             } catch (e: Throwable) {
+                pendingUri?.let { uri ->
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                }
                 Result.failure(e)
             }
         }

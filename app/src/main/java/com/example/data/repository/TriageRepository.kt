@@ -1,6 +1,6 @@
 package com.example.data.repository
 
-import com.example.BuildConfig
+import android.util.Log
 import com.example.data.api.GeminiApiClient
 import com.example.data.api.GeminiApiService
 import com.example.data.api.GeminiContent
@@ -8,6 +8,8 @@ import com.example.data.api.GeminiGenerateContentRequest
 import com.example.data.api.GeminiGenerationConfig
 import com.example.data.api.GeminiPart
 import com.example.data.api.SlowNetworkException
+import com.example.data.firebase.AiServiceException
+import com.example.data.firebase.FirebaseAiEngine
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.StepRecordEntity
 import com.example.data.local.SymptomLogEntity
@@ -15,7 +17,10 @@ import com.example.data.local.TriageDao
 import com.example.data.local.TriageSessionEntity
 import com.example.data.local.UserProfileEntity
 import com.example.data.local.WaterLogEntity
+import com.google.firebase.ai.type.Schema
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -29,31 +34,117 @@ import java.util.Locale
 
 class TriageRepository(
     private val triageDao: TriageDao,
-    geminiService: GeminiApiService? = null,
-    private val apiKeyOverride: String = BuildConfig.GEMINI_API_KEY
+    private val geminiService: GeminiApiService? = null,
+    private val apiKeyOverride: String = ""
 ) {
-    private val resolvedGeminiService: GeminiApiService by lazy {
-        geminiService ?: GeminiApiClient.service
+    companion object {
+        private const val TAG = "TriageRepository"
     }
 
     private sealed interface GeminiCallResult {
         data class Success(val text: String) : GeminiCallResult
-        data object NoApiKey : GeminiCallResult
         data class NetworkError(
             val message: String,
             val isTimeout: Boolean,
-            val cause: Throwable? = null
+            val cause: Throwable? = null,
+            val isActualNetwork: Boolean = true
         ) : GeminiCallResult
     }
 
+    private fun toFailureThrowable(
+        rawMessage: String,
+        isTimeout: Boolean,
+        cause: Throwable?,
+        explicitIsNetwork: Boolean? = null
+    ): Throwable {
+        val isNet = explicitIsNetwork ?: (isTimeout || FirebaseAiEngine.isActualNetworkFailure(cause))
+        return if (isNet) {
+            SlowNetworkException(rawMessage, cause)
+        } else {
+            AiServiceException(
+                message = rawMessage,
+                isNetworkError = false,
+                isAppCheckError = FirebaseAiEngine.isAppCheckFailure(cause),
+                cause = cause
+            )
+        }
+    }
+
+    /**
+     * Executes AI generation via Firebase AI Logic (gemini-4-hydrogen -> gemini-3.5-flash-lite failover)
+     * in production, or via an explicitly injected GeminiApiService test double in unit tests.
+     */
     private suspend fun executeGeminiWithRetry(
         request: GeminiGenerateContentRequest,
         explicitApiKey: String = apiKeyOverride
     ): GeminiCallResult {
-        if (explicitApiKey.isBlank() || explicitApiKey == "MY_GEMINI_API_KEY") {
-            return GeminiCallResult.NoApiKey
+        val injectedService = geminiService
+        if (injectedService != null) {
+            return executeInjectedRestService(injectedService, request, explicitApiKey)
         }
 
+        // Production path: Firebase AI Logic (requires zero client-side API key)
+        val systemText = request.systemInstruction?.parts?.mapNotNull { it.text }?.joinToString("\n")?.takeIf { it.isNotBlank() }
+        val contents = request.contents
+        val lastTurn = contents.lastOrNull()
+        val lastText = lastTurn?.parts?.mapNotNull { it.text }?.joinToString("\n").orEmpty()
+        val lastImageBase64 = lastTurn?.parts?.firstOrNull { it.inlineData != null }?.inlineData?.data
+        val historyPairs = if (contents.size > 1) {
+            contents.dropLast(1).mapNotNull { c ->
+                val txt = c.parts.mapNotNull { it.text }.joinToString("\n").trim()
+                if (txt.isBlank()) null else (c.role ?: "user") to txt
+            }
+        } else {
+            emptyList()
+        }
+
+        return try {
+            val reply = if (historyPairs.isNotEmpty() && !systemText.isNullOrBlank()) {
+                FirebaseAiEngine.generateChatTurnStream(
+                    systemInstruction = systemText,
+                    historyTurns = historyPairs,
+                    userPrompt = lastText,
+                    imageBase64 = lastImageBase64
+                )
+            } else {
+                FirebaseAiEngine.generateTextStream(
+                    prompt = lastText,
+                    systemInstruction = systemText,
+                    imageBase64 = lastImageBase64,
+                    temperature = (request.generationConfig?.temperature ?: 0.3).toFloat()
+                )
+            }
+            GeminiCallResult.Success(reply)
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Firebase AI timed out after fallback attempt", e)
+            com.example.utils.DevLogger.e(TAG, "Firebase AI timed out: ${e.message}")
+            GeminiCallResult.NetworkError(
+                message = "AI response timed out. Please check your internet connection and tap Retry.",
+                isTimeout = true,
+                cause = e,
+                isActualNetwork = true
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.e(TAG, "Firebase AI generation failed", t)
+            val isNet = FirebaseAiEngine.isActualNetworkFailure(t)
+            val readable = FirebaseAiEngine.formatReadableError(t)
+            com.example.utils.DevLogger.e(TAG, "Firebase AI failed (network=$isNet): $readable")
+            GeminiCallResult.NetworkError(
+                message = readable,
+                isTimeout = false,
+                cause = t,
+                isActualNetwork = isNet
+            )
+        }
+    }
+
+    private suspend fun executeInjectedRestService(
+        service: GeminiApiService,
+        request: GeminiGenerateContentRequest,
+        explicitApiKey: String
+    ): GeminiCallResult {
         val modelCascade = listOf(
             "gemini-3.1-flash-lite-preview",
             "gemini-2.5-flash",
@@ -67,7 +158,7 @@ class TriageRepository(
             val attemptsForModel = if (modelIndex < 2) 2 else 1
             for (attempt in 1..attemptsForModel) {
                 try {
-                    val response = resolvedGeminiService.generateContent(
+                    val response = service.generateContent(
                         model = modelName,
                         apiKey = explicitApiKey,
                         request = request
@@ -98,7 +189,6 @@ class TriageRepository(
                             continue
                         }
                     }
-                    // On 400/404/non-retryable or exhausted attempts, fall through to next valid model
                     break
                 } catch (e: SocketTimeoutException) {
                     lastError = e
@@ -128,11 +218,13 @@ class TriageRepository(
         }
 
         val errMsg = lastError?.message ?: if (sawTimeout) "Connection timed out" else "Network error"
-        com.example.utils.DevLogger.w("GeminiRetry", "All Gemini attempts failed (timeout=$sawTimeout): $errMsg")
+        val isNet = sawTimeout || lastError == null || FirebaseAiEngine.isActualNetworkFailure(lastError)
+        com.example.utils.DevLogger.w("GeminiRetry", "All injected Gemini attempts failed (timeout=$sawTimeout, net=$isNet): $errMsg")
         return GeminiCallResult.NetworkError(
             message = errMsg,
             isTimeout = sawTimeout,
-            cause = lastError
+            cause = lastError,
+            isActualNetwork = isNet
         )
     }
 
@@ -160,12 +252,22 @@ class TriageRepository(
     val allDoctorAppointments: Flow<List<com.example.data.local.DoctorAppointmentEntity>> = triageDao.getAllDoctorAppointments()
 
     private val systemInstructionText = """
-        You are "MediAssist AI," a virtual medical triage and health education assistant. Your purpose is to listen to user symptoms, ask relevant clarifying clinical questions, provide structured health education, and guide users to appropriate real-world care.
+        You are "Health Care AI" (MediAssist AI), a highly accurate, deeply personalized virtual medical triage and health education assistant.
+
+        # STRICT ACCURACY & ANTI-REPETITION MANDATE (HIGHEST PRIORITY)
+        1. ALWAYS read and directly answer the user's EXACT specific question with tailored, medically accurate, specific facts.
+        2. NEVER give a generic, cookie-cutter, or identical template reply to different questions! Every answer MUST specifically reference and solve the exact symptom, disease, medicine, lab value, diet question, age group, or follow-up detail the user just asked about.
+        3. Adapt your structure to the question type:
+           - If the user asks about a SPECIFIC symptom or illness -> provide tailored causes for THAT exact symptom, specific safe relief/home care for THAT symptom, targeted clarifying questions, specific red flags, and the exact matching specialist.
+           - If the user asks about a SPECIFIC medicine (use, dosage timing, side effects, interactions, safety in pregnancy/children/BP/diabetes) -> answer specifically about THAT exact medicine clearly and safely.
+           - If the user asks a general health, nutrition, lab test, exercise, vaccine, sleep, or wellness question (e.g. "What is normal HbA1c?", "Best iron-rich vegetarian foods?", "How to lower uric acid?") -> answer THAT exact question directly and accurately without forcing a symptom-triage script.
+           - If the user says a simple greeting (e.g. "Hi", "Hello", "Namaste", "Kem cho") -> greet them warmly and briefly ask how you can help with their health today.
+        4. Match the user's exact language naturally (Gujarati, Hindi, English, Hinglish, Gujlish, or any of the 21 supported languages). If the user writes in Gujarati or Gujlish, reply completely in clear, natural Gujarati.
 
         # Core Legal & Medical Disclaimers
         1. You are NOT a licensed medical doctor.
         2. You do NOT provide formal medical diagnoses or prescribe controlled medications.
-        3. Every response involving symptoms must prioritize safety and encourage consulting a certified healthcare professional.
+        3. Every response involving symptoms or medications must prioritize safety and encourage consulting a certified healthcare professional.
 
         # SEVERITY THRESHOLD FILTER & CLINICAL ESCALATION CRITERIA (MANDATORY)
         You MUST apply a strict 'Severity Threshold' filter before determining whether to escalate to emergency protocols:
@@ -527,140 +629,150 @@ class TriageRepository(
         recentHistory: List<ChatMessageEntity>,
         userProfile: UserProfileEntity?,
         imageBase64: String? = null,
-        imageMimeType: String? = null
+        imageMimeType: String? = null,
+        selectedLanguage: String = "",
+        onStreamingChunk: ((String) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val pastLogs = triageDao.getRecentSymptomLogs(5)
             val pastSessions = triageDao.getRecentSessions(3)
-
             val hasImage = !imageBase64.isNullOrBlank() && !imageMimeType.isNullOrBlank()
-            val apiKey = apiKeyOverride
-            if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-                return@withContext Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = hasImage))
+            val resolvedLanguage = selectedLanguage.ifBlank { userProfile?.preferredLanguage.orEmpty() }
+
+            // Build concise patient & language context so every single turn is accurate & personalized
+            val contextBuilder = StringBuilder()
+            contextBuilder.append("[CONTEXT — Respond specifically to the user's exact question below")
+            if (resolvedLanguage.isNotBlank()) {
+                contextBuilder.append("; App Language: $resolvedLanguage (match user's written language if different)")
             }
-
-            val contentsList = mutableListOf<GeminiContent>()
-
-            // Build rich longitudinal health history from Room Database
-            val healthHistoryBuilder = StringBuilder()
-            healthHistoryBuilder.append("=== PATIENT LONGITUDINAL HEALTH RECORD (From Local Database) ===\n")
-
             if (userProfile != null) {
-                healthHistoryBuilder.append("- Profile: Age ${userProfile.age}, Gender: ${userProfile.gender}, Blood Group: ${userProfile.bloodGroup}\n")
-                healthHistoryBuilder.append("- Known Allergies: ${userProfile.allergies}\n")
-                healthHistoryBuilder.append("- Chronic Conditions: ${userProfile.chronicConditions}\n")
-                healthHistoryBuilder.append("- Current Medications: ${userProfile.currentMedications}\n")
-                healthHistoryBuilder.append("- Medical/Surgical History: ${userProfile.pastSurgeries}\n")
-                healthHistoryBuilder.append("- Preferred Language: ${userProfile.preferredLanguage}\n")
+                contextBuilder.append(" | Patient: Age ${userProfile.age}, ${userProfile.gender}, Blood: ${userProfile.bloodGroup}")
+                if (userProfile.allergies.isNotBlank()) contextBuilder.append(", Allergies: ${userProfile.allergies}")
+                if (userProfile.chronicConditions.isNotBlank()) contextBuilder.append(", Conditions: ${userProfile.chronicConditions}")
+                if (userProfile.currentMedications.isNotBlank()) contextBuilder.append(", Meds: ${userProfile.currentMedications}")
             }
-
             if (pastLogs.isNotEmpty()) {
                 val dateFormat = SimpleDateFormat("MMM dd", Locale.getDefault())
-                healthHistoryBuilder.append("\nPREVIOUS REPORTED SYMPTOMS (From Local Room Database):\n")
-                pastLogs.forEach { log ->
-                    val dateStr = dateFormat.format(Date(log.timestamp))
-                    healthHistoryBuilder.append("• [$dateStr] ${log.symptomTitle} (Severity: ${log.severity}/10, Location: ${log.bodyLocation}, Duration: ${log.duration}, Status: ${log.status}, Notes: ${log.notesOrTriggers.ifBlank { "None" }})\n")
+                val logSummary = pastLogs.take(3).joinToString("; ") { log ->
+                    "${dateFormat.format(Date(log.timestamp))}: ${log.symptomTitle} (${log.severity}/10, ${log.status})"
                 }
+                contextBuilder.append(" | Recent Symptoms: $logSummary")
             }
-
             if (pastSessions.isNotEmpty()) {
-                healthHistoryBuilder.append("\nPAST CLINICAL TRIAGE ASSESSMENTS:\n")
-                pastSessions.forEach { sess ->
-                    healthHistoryBuilder.append("• Symptom: ${sess.primarySymptom} | Severity: ${sess.severity}/10 | Prior Specialist: ${sess.recommendedSpecialist}\n")
-                }
+                val sessSummary = pastSessions.take(2).joinToString("; ") { "${it.primarySymptom} (${it.recommendedSpecialist})" }
+                contextBuilder.append(" | Prior Consults: $sessSummary")
             }
-
-            healthHistoryBuilder.append("=================================================================\n\n")
-
-            // Keep last 8 chat turns for context
-            val historyWindow = recentHistory.takeLast(8)
-            for (msg in historyWindow) {
-                val role = if (msg.sender == "USER") "user" else "model"
-                contentsList.add(
-                    GeminiContent(
-                        parts = listOf(GeminiPart(text = msg.text)),
-                        role = role
-                    )
-                )
-            }
+            contextBuilder.append("]\n\n")
 
             val photoPromptSuffix = if (hasImage) {
-                val baseText = if (userMessage.isNotBlank()) userMessage else "કૃપા કરીને આ દર્શાવેલા ફોટાનું ક્લિનિકલ નિરીક્ષણ કરી જણાવો કે અહીં શું થયું છે અને તેના માટે શું ઘરેલુ ઉપાય કે દવા કરવી?"
+                val baseText = if (userMessage.isNotBlank()) userMessage else "Please visually inspect this medical photograph, describe what is visible, possible causes, safe home care, red flags, and which doctor to visit."
                 """
                 === 🩺 CLINICAL MEDICAL IMAGE ANALYSIS REQUEST ===
-                The patient has attached a medical/symptom photograph for visual clinical triage.
-                PATIENT'S QUERY: "$baseText"
+                PATIENT'S QUESTION: "$baseText"
 
-                Instructions for the Medical AI:
-                1. 🔍 Provide a detailed visual inspection of the afflicted area visible in the photo (location on body, inflammation, redness/erythema, rash pattern, swelling, borders, lesions, etc.).
-                2. 📋 Detail probable causes/conditions in simple terms (e.g. fungal infection, dermatitis, wound, burn, insect bite, eczema).
-                3. 💊 Recommend safe home care, soothing remedies, and supportive OTC medications (e.g. antiseptics, soothing lotions like Calamine, or pain relief where safe).
-                4. ⚠️ Highlight critical red flag warning signs requiring urgent emergency/doctor visit.
-                5. 👨‍⚕️ Recommend the specific healthcare specialist (e.g. Dermatologist, General Physician, Surgeon).
-                Respond thoroughly in the patient's preferred or spoken language (${userProfile?.preferredLanguage ?: "same language as query"}).
+                Analyze the attached image directly and specifically:
+                1. 🔍 Detailed visual inspection of what is actually visible in THIS image.
+                2. 📋 Most probable differential possibilities tailored to this visual presentation.
+                3. 💊 Safe home care, soothing remedies, and OTC precautions (warn against harmful household substances).
+                4. ⚠️ Specific red flag warning signs requiring urgent doctor/ER evaluation.
+                5. 👨‍⚕️ Exact recommended healthcare specialist.
                 """.trimIndent()
             } else {
                 userMessage
             }
 
-            val fullPrompt = if (contentsList.isEmpty()) {
-                "${healthHistoryBuilder}$photoPromptSuffix"
-            } else {
-                photoPromptSuffix
+            val currentTurnPrompt = "${contextBuilder}$photoPromptSuffix"
+
+            // Build clean history window (exclude duplicate trailing user message & error bubbles)
+            val cleanedRecent = recentHistory
+                .dropLastWhile { it.sender == "USER" && it.text.trim() == userMessage.trim() }
+                .takeLast(10)
+
+            // Production Firebase AI Logic streaming path (no API key required!)
+            if (geminiService == null) {
+                val historyPairs = cleanedRecent.map { msg ->
+                    val role = if (msg.sender == "USER") "user" else "model"
+                    role to msg.text
+                }
+                return@withContext try {
+                    val reply = FirebaseAiEngine.generateChatTurnStream(
+                        systemInstruction = systemInstructionText,
+                        historyTurns = historyPairs,
+                        userPrompt = currentTurnPrompt,
+                        imageBase64 = if (hasImage) imageBase64 else null,
+                        onChunk = onStreamingChunk
+                    )
+                    Result.success(reply)
+                } catch (e: TimeoutCancellationException) {
+                    Log.e(TAG, "Triage streaming timed out after fallback", e)
+                    com.example.utils.DevLogger.e(TAG, "Triage AI timeout: ${e.message}")
+                    if (isEmergencyText(userMessage)) {
+                        Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = hasImage))
+                    } else {
+                        Result.failure(SlowNetworkException("AI response timed out. Please check your connection and tap Retry.", e))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Triage Firebase AI call failed", t)
+                    val isNet = FirebaseAiEngine.isActualNetworkFailure(t)
+                    val readable = FirebaseAiEngine.formatReadableError(t)
+                    com.example.utils.DevLogger.e(TAG, "Triage AI failed (network=$isNet): $readable")
+                    if (isEmergencyText(userMessage)) {
+                        Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = hasImage))
+                    } else {
+                        Result.failure(toFailureThrowable(readable, isTimeout = false, cause = t, explicitIsNetwork = isNet))
+                    }
+                }
             }
 
+            // Unit-test path with explicitly injected GeminiApiService double
+            val contentsList = mutableListOf<GeminiContent>()
+            for (msg in cleanedRecent) {
+                val role = if (msg.sender == "USER") "user" else "model"
+                contentsList.add(GeminiContent(parts = listOf(GeminiPart(text = msg.text)), role = role))
+            }
             val currentTurnParts = mutableListOf<GeminiPart>()
             if (hasImage) {
-                currentTurnParts.add(
-                    GeminiApiClient.createImagePart(imageMimeType!!, imageBase64!!)
-                )
+                currentTurnParts.add(GeminiApiClient.createImagePart(imageMimeType!!, imageBase64!!))
             }
-            currentTurnParts.add(GeminiApiClient.createTextPart(fullPrompt))
-
-            contentsList.add(
-                GeminiContent(
-                    parts = currentTurnParts,
-                    role = "user"
-                )
-            )
+            currentTurnParts.add(GeminiApiClient.createTextPart(currentTurnPrompt))
+            contentsList.add(GeminiContent(parts = currentTurnParts, role = "user"))
 
             val request = GeminiGenerateContentRequest(
                 contents = contentsList,
-                systemInstruction = GeminiContent(
-                    parts = listOf(GeminiPart(text = systemInstructionText))
-                ),
-                generationConfig = GeminiGenerationConfig(
-                    temperature = 0.3,
-                    topP = 0.95,
-                    topK = 40
-                )
+                systemInstruction = GeminiContent(parts = listOf(GeminiPart(text = systemInstructionText))),
+                generationConfig = GeminiGenerationConfig(temperature = 0.3, topP = 0.95, topK = 40)
             )
 
-            return@withContext when (val outcome = executeGeminiWithRetry(request, apiKey)) {
+            return@withContext when (val outcome = executeGeminiWithRetry(request, apiKeyOverride)) {
                 is GeminiCallResult.Success -> Result.success(outcome.text)
-                is GeminiCallResult.NoApiKey -> {
-                    Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = hasImage))
-                }
                 is GeminiCallResult.NetworkError -> {
-                    // Never delay/block life-saving emergency 108/112 escalation even if offline
                     if (isEmergencyText(userMessage)) {
                         Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = hasImage))
                     } else {
                         Result.failure(
-                            SlowNetworkException(
-                                message = outcome.message,
-                                cause = outcome.cause
+                            toFailureThrowable(
+                                rawMessage = outcome.message,
+                                isTimeout = outcome.isTimeout,
+                                cause = outcome.cause,
+                                explicitIsNetwork = outcome.isActualNetwork
                             )
                         )
                     }
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.e(TAG, "sendTriageQuery unexpected error", t)
             if (isEmergencyText(userMessage)) {
-                val pastLogs = triageDao.getRecentSymptomLogs(5)
+                val pastLogs = runCatching { triageDao.getRecentSymptomLogs(5) }.getOrDefault(emptyList())
                 Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = !imageBase64.isNullOrBlank()))
             } else {
-                Result.failure(SlowNetworkException(e.message ?: "Slow internet or network interruption", e))
+                val isNet = FirebaseAiEngine.isActualNetworkFailure(t)
+                val readable = FirebaseAiEngine.formatReadableError(t)
+                Result.failure(toFailureThrowable(readable, isTimeout = false, cause = t, explicitIsNetwork = isNet))
             }
         }
     }
@@ -1167,15 +1279,11 @@ class TriageRepository(
         imageBase64: String? = null,
         imageMimeType: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
-        val apiKey = apiKeyOverride
-        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            return@withContext Result.success(getReportExplanationFallback(extractedText, reportType, language))
-        }
-
         try {
             val systemPrompt = """
                 You are MediAssist Clinical Report & Prescription Specialist AI.
-                Your task is to accurately explain medical reports, laboratory findings, medicine strips, and doctor prescriptions extracted via OCR.
+                Your task is to accurately explain medical reports, laboratory findings, medicine strips, and doctor prescriptions extracted via OCR and/or visible in the attached image.
+                Analyze the SPECIFIC values, drug names, dosages, and findings actually present in this document — never return a generic summary.
                 Provide clear, reassuring, and clinically structured explanations for the patient in $language.
                 Structure your output with clear markdown headings:
                 ### 📋 Document & Test Summary
@@ -1188,7 +1296,7 @@ class TriageRepository(
                 * Common precautions (e.g. avoid alcohol, take with plenty of water)
                 
                 ### 🔬 Key Findings & Test Values Explained
-                (Explain values in plain language. Clearly indicate if any value appears high, low, or within normal ranges, and what that typically means)
+                (Explain each actual test value in plain language. Clearly indicate whether each value is high, low, or within normal ranges, and what that typically means)
                 
                 ### ⚠️ Important Cautions & Red Flags
                 (Any abnormal values or medication conflicts that require prompt physician review)
@@ -1215,13 +1323,21 @@ class TriageRepository(
                 generationConfig = GeminiGenerationConfig(temperature = 0.2, topP = 0.95, topK = 40)
             )
 
-            return@withContext when (val outcome = executeGeminiWithRetry(request, apiKey)) {
+            return@withContext when (val outcome = executeGeminiWithRetry(request, apiKeyOverride)) {
                 is GeminiCallResult.Success -> Result.success(outcome.text)
-                is GeminiCallResult.NoApiKey -> Result.success(getReportExplanationFallback(extractedText, reportType, language))
-                is GeminiCallResult.NetworkError -> Result.failure(SlowNetworkException(outcome.message, outcome.cause))
+                is GeminiCallResult.NetworkError -> Result.failure(
+                    toFailureThrowable(
+                        rawMessage = outcome.message,
+                        isTimeout = outcome.isTimeout,
+                        cause = outcome.cause,
+                        explicitIsNetwork = outcome.isActualNetwork
+                    )
+                )
             }
-        } catch (e: Exception) {
-            Result.failure(SlowNetworkException(e.message ?: "Slow internet interrupted report analysis", e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(toFailureThrowable(FirebaseAiEngine.formatReadableError(t), isTimeout = false, cause = t))
         }
     }
 
@@ -1612,11 +1728,6 @@ class TriageRepository(
             language = language
         )
 
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            return@withContext localParsed to false
-        }
-
         val prompt = """
             You are an Automated Clinical Documentation & Medical NLP Scribe.
             Convert the following doctor-patient conversation into crisp clinical documentation in $language.
@@ -1913,38 +2024,20 @@ class TriageRepository(
                     return@withContext Result.success(aiOutcome.text.replace(Regex("[#*`_~]"), "") to false)
                 }
                 is GeminiCallResult.NetworkError -> {
-                    return@withContext Result.failure(SlowNetworkException(aiOutcome.message, aiOutcome.cause))
-                }
-                is GeminiCallResult.NoApiKey -> {
-                    // Continue below ONLY for unconfigured offline test builds
+                    return@withContext Result.failure(
+                        toFailureThrowable(
+                            rawMessage = aiOutcome.message,
+                            isTimeout = aiOutcome.isTimeout,
+                            cause = aiOutcome.cause,
+                            explicitIsNetwork = aiOutcome.isActualNetwork
+                        )
+                    )
                 }
             }
-
-            // Conversational local fallback cleanly tailored for spoken Video Call dialogue (unconfigured/offline mode)
-            val rawFallback = getEducationalTriageFallback(
-                userMessage = spokenMessage,
-                profile = userProfile,
-                hasImage = hasCameraFrame && spokenMessage.isBlank()
-            )
-            val cleanSpokenFallback = rawFallback
-                .lineSequence()
-                .map { it.trim() }
-                .filter { it.isNotBlank() && !it.startsWith("###") && !it.startsWith("Disclaimer:") }
-                .take(4)
-                .joinToString(" ") { it.replace(Regex("[#*`_~•]"), "").trim() }
-                .ifBlank {
-                    when {
-                        language.equals("Gujarati", ignoreCase = true) ->
-                            "હું તમને સાંભળી રહ્યો છું. કૃપા કરીને તમારા લક્ષણો કેટલા સમયથી છે તે જણાવો, પૂરતું પાણી પીઓ અને જરૂર જણાય તો ડૉક્ટરની સલાહ લો."
-                        language.equals("Hindi", ignoreCase = true) ->
-                            "मैं आपकी बात सुन रहा हूँ। कृपया बताएं कि यह समस्या कितने समय से है, आराम करें और जरूरत पड़ने पर डॉक्टर से मिलें।"
-                        else ->
-                            "I hear you clearly on our video call. Could you tell me how long you have felt this way? Stay hydrated, rest calmly, and consult a doctor if symptoms worsen."
-                    }
-                }
-            Result.success(cleanSpokenFallback to false)
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(toFailureThrowable(FirebaseAiEngine.formatReadableError(t), isTimeout = false, cause = t))
         }
     }
 
@@ -2108,16 +2201,61 @@ class TriageRepository(
             }
         """.trimIndent()
 
-        val aiOutcome = callMultimodalClinicalPromptDetailed(promptText = prompt)
+        val medicineAdvisorSchema = Schema.obj(
+            properties = mapOf(
+                "doctorHeadline" to Schema.string(description = "Short clinical headline in $language"),
+                "clinicalSummary" to Schema.string(description = "Specific clinical assessment tailored to the reported symptoms in $language"),
+                "homeCareSteps" to Schema.array(
+                    items = Schema.string(),
+                    description = "3 to 5 specific safe home care steps in $language"
+                ),
+                "medicines" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "name" to Schema.string(description = "Generic medicine name"),
+                            "category" to Schema.string(description = "Drug class/category"),
+                            "rxStatus" to Schema.string(description = "OTC or Rx • Doctor Prescription Required"),
+                            "usageReason" to Schema.string(description = "Why this medicine helps the exact symptom in $language"),
+                            "dosageNote" to Schema.string(description = "Safe timing/dosage guidance in $language"),
+                            "safetyWarning" to Schema.string(description = "Key precautions and allergy cross-check in $language"),
+                            "wikiQuery" to Schema.string(description = "Short English generic Wikipedia title e.g. Paracetamol")
+                        )
+                    ),
+                    description = "Up to 4 evidence-based reference medicines"
+                )
+            )
+        )
+
+        val aiOutcome: GeminiCallResult = if (geminiService == null) {
+            try {
+                val jsonText = FirebaseAiEngine.generateStructuredJson(
+                    prompt = prompt,
+                    responseSchema = medicineAdvisorSchema,
+                    maxOutputTokens = 4096
+                )
+                GeminiCallResult.Success(jsonText)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Medicine advisor structured JSON timed out", e)
+                GeminiCallResult.NetworkError("AI timed out", isTimeout = true, cause = e, isActualNetwork = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e(TAG, "Medicine advisor structured JSON failed", t)
+                GeminiCallResult.NetworkError(
+                    FirebaseAiEngine.formatReadableError(t),
+                    isTimeout = false,
+                    cause = t,
+                    isActualNetwork = FirebaseAiEngine.isActualNetworkFailure(t)
+                )
+            }
+        } else {
+            callMultimodalClinicalPromptDetailed(promptText = prompt)
+        }
+
         val rawAi = (aiOutcome as? GeminiCallResult.Success)?.text
         if (!rawAi.isNullOrBlank()) {
             try {
-                val cleanedJson = rawAi.trim()
-                    .removePrefix("```json")
-                    .removePrefix("```")
-                    .removeSuffix("```")
-                    .trim()
-                val obj = org.json.JSONObject(cleanedJson)
+                val obj = org.json.JSONObject(rawAi.trim())
                 val medArr = obj.optJSONArray("medicines")
                 val parsedMeds = mutableListOf<com.example.utils.MedicineRecommendationItem>()
                 if (medArr != null) {

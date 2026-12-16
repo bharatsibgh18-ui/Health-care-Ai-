@@ -737,9 +737,6 @@ fun ProfileScreen(
                 }
             }
 
-            // OneSignal Background Push Notification Settings
-            com.example.ui.components.OneSignalSettingsCard(viewModel = viewModel)
-
             // Save Button
             Button(
                 onClick = {

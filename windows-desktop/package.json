@@ -1,0 +1,62 @@
+{
+  "name": "health-care-ai-windows",
+  "version": "21.0.0",
+  "description": "Health Care AI - Windows Desktop Clinical Triage & Wellness Assistant",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win portable --x64",
+    "dist:win:nsis": "electron-builder --win nsis --x64"
+  },
+  "keywords": [
+    "health-care-ai",
+    "medical-triage",
+    "electron",
+    "windows"
+  ],
+  "author": "Model School Sayla",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.modelschoolsayla.healthcareai.desktop",
+    "productName": "Health Care AI",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "styles.css",
+      "renderer.js",
+      "icon.png",
+      "icon.ico"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico",
+      "signAndEditExecutable": false,
+      "artifactName": "Health_Care_AI.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Health Care AI",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico"
+    }
+  }
+}
