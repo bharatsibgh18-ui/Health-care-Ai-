@@ -230,4 +230,6 @@
     <string name="startup_permissions_dialog_title">હેલ્થ કેર AI માં સ્વાગત છે</string>
     <string name="startup_permissions_dialog_desc">નજીકના દવાખાના/હોસ્પિટલ, ચાલવાના પગલાં (સ્ટેપ્સ), કેમેરાથી દવા સ્કેનિંગ, અવાજ દ્વારા બોલવું અને સમયસર દવાના નોટિફિકેશન મેળવવા માટે કૃપા કરીને જરૂરી પરમિશન આપો.</string>
     <string name="btn_grant_all_permissions">બધી પરમિશન મંજૂર કરો</string>
+    <string name="widget_health_summary_label">Health Care AI દૈનિક સારાંશ</string>
+    <string name="widget_health_summary_desc">લાઇવ હેલ્થ સ્કોર, દૈનિક પગલાં, પાણી, દવા સ્ટ્રીક અને 1-ટેપ SOS અને AI ડૉક્ટર.</string>
 </resources>

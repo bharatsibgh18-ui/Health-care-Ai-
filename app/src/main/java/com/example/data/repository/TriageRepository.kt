@@ -119,7 +119,7 @@ class TriageRepository(
             Log.e(TAG, "Firebase AI timed out after fallback attempt", e)
             com.example.utils.DevLogger.e(TAG, "Firebase AI timed out: ${e.message}")
             GeminiCallResult.NetworkError(
-                message = "AI response timed out. Please check your internet connection and tap Retry.",
+                message = "AI request timed out before completing. Please tap Retry in a moment.",
                 isTimeout = true,
                 cause = e,
                 isActualNetwork = true
@@ -388,6 +388,12 @@ class TriageRepository(
 
     suspend fun saveMessage(message: ChatMessageEntity): Long {
         return triageDao.insertMessage(message)
+    }
+
+    suspend fun deleteMessageById(id: Long) {
+        if (id > 0L) {
+            triageDao.deleteMessageById(id)
+        }
     }
 
     suspend fun saveSession(session: TriageSessionEntity): Long {
@@ -685,6 +691,12 @@ class TriageRepository(
 
             // Build clean history window (exclude duplicate trailing user message & error bubbles)
             val cleanedRecent = recentHistory
+                .filter { msg ->
+                    msg.text.isNotBlank() &&
+                        !msg.text.startsWith("⏳") &&
+                        !msg.text.contains("ફરી પ્રયાસ કરો (Retry)") &&
+                        !msg.text.contains("tap 'Retry'", ignoreCase = true)
+                }
                 .dropLastWhile { it.sender == "USER" && it.text.trim() == userMessage.trim() }
                 .takeLast(10)
 
@@ -709,18 +721,33 @@ class TriageRepository(
                     if (isEmergencyText(userMessage)) {
                         Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = hasImage))
                     } else {
-                        Result.failure(SlowNetworkException("AI response timed out. Please check your connection and tap Retry.", e))
+                        Result.failure(SlowNetworkException("AI request timed out before completing.", e))
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
-                    Log.e(TAG, "Triage Firebase AI call failed", t)
+                    val isAppCheckErr = FirebaseAiEngine.isAppCheckFailure(t)
                     val isNet = FirebaseAiEngine.isActualNetworkFailure(t)
                     val readable = FirebaseAiEngine.formatReadableError(t)
-                    com.example.utils.DevLogger.e(TAG, "Triage AI failed (network=$isNet): $readable")
-                    if (isEmergencyText(userMessage)) {
+                    if (isAppCheckErr) {
+                        Log.w(TAG, "App Check verification unavailable; using built-in clinical fallback. Cause: $readable")
+                        com.example.utils.DevLogger.w(TAG, "App Check fallback active: $readable")
+                        val notice = buildAppCheckFallbackNotice(resolvedLanguage, userMessage)
+                        Result.success(
+                            getEducationalTriageFallback(
+                                userMessage = userMessage,
+                                profile = userProfile,
+                                pastLogs = pastLogs,
+                                networkNotice = notice,
+                                hasImage = hasImage
+                            )
+                        )
+                    } else if (isEmergencyText(userMessage)) {
+                        Log.e(TAG, "Emergency triage fallback used due to error: $readable", t)
                         Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = hasImage))
                     } else {
+                        Log.e(TAG, "Triage Firebase AI call failed: $readable", t)
+                        com.example.utils.DevLogger.e(TAG, "Triage AI failed (network=$isNet): $readable")
                         Result.failure(toFailureThrowable(readable, isTimeout = false, cause = t, explicitIsNetwork = isNet))
                     }
                 }
@@ -748,7 +775,21 @@ class TriageRepository(
             return@withContext when (val outcome = executeGeminiWithRetry(request, apiKeyOverride)) {
                 is GeminiCallResult.Success -> Result.success(outcome.text)
                 is GeminiCallResult.NetworkError -> {
-                    if (isEmergencyText(userMessage)) {
+                    val isAppCheckErr = FirebaseAiEngine.isAppCheckFailure(outcome.cause)
+                    if (isAppCheckErr) {
+                        Log.w(TAG, "App Check failed on injected service; falling back gracefully: ${outcome.message}")
+                        com.example.utils.DevLogger.w(TAG, "App Check fallback active: ${outcome.message}")
+                        val notice = buildAppCheckFallbackNotice(resolvedLanguage, userMessage)
+                        Result.success(
+                            getEducationalTriageFallback(
+                                userMessage = userMessage,
+                                profile = userProfile,
+                                pastLogs = pastLogs,
+                                networkNotice = notice,
+                                hasImage = hasImage
+                            )
+                        )
+                    } else if (isEmergencyText(userMessage)) {
                         Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = hasImage))
                     } else {
                         Result.failure(
@@ -765,15 +806,54 @@ class TriageRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            Log.e(TAG, "sendTriageQuery unexpected error", t)
-            if (isEmergencyText(userMessage)) {
-                val pastLogs = runCatching { triageDao.getRecentSymptomLogs(5) }.getOrDefault(emptyList())
+            val isAppCheckErr = FirebaseAiEngine.isAppCheckFailure(t)
+            val pastLogs = runCatching { triageDao.getRecentSymptomLogs(5) }.getOrDefault(emptyList())
+            val resolvedLang = selectedLanguage.ifBlank { userProfile?.preferredLanguage.orEmpty() }
+            if (isAppCheckErr) {
+                Log.w(TAG, "App Check verification unavailable; using built-in clinical fallback", t)
+                val notice = buildAppCheckFallbackNotice(resolvedLang, userMessage)
+                Result.success(
+                    getEducationalTriageFallback(
+                        userMessage = userMessage,
+                        profile = userProfile,
+                        pastLogs = pastLogs,
+                        networkNotice = notice,
+                        hasImage = !imageBase64.isNullOrBlank()
+                    )
+                )
+            } else if (isEmergencyText(userMessage)) {
                 Result.success(getEducationalTriageFallback(userMessage, userProfile, pastLogs, hasImage = !imageBase64.isNullOrBlank()))
             } else {
+                Log.e(TAG, "sendTriageQuery unexpected error", t)
                 val isNet = FirebaseAiEngine.isActualNetworkFailure(t)
                 val readable = FirebaseAiEngine.formatReadableError(t)
                 Result.failure(toFailureThrowable(readable, isTimeout = false, cause = t, explicitIsNetwork = isNet))
             }
+        }
+    }
+
+    private fun buildAppCheckFallbackNotice(language: String, userMessage: String): String {
+        val lower = userMessage.lowercase()
+        val msgGujarati = hasTerm(
+            lower,
+            "mathu", "matho", "mane", "chhe", "che", "karo", "hal", "aama", "boline",
+            "samja", "bimari", "kem", "pani", "paani", "taav", "tav", "shardi",
+            "udhras", "pet", "dardo", "upay", "gharelu", "aapo", "nathi", "dukhavo"
+        ) || userMessage.any { it in '\u0A80'..'\u0AFF' }
+        val msgHindi = !msgGujarati && (
+            hasTerm(
+                lower,
+                "hai", "muje", "mujhe", "kya", "dard", "ho raha", "kare", "meri",
+                "mera", "bukhar", "khasi", "dawa"
+            ) || userMessage.any { it in '\u0900'..'\u097F' }
+        )
+        return when {
+            msgGujarati || language.equals("Gujarati", ignoreCase = true) ->
+                "ℹ️ ક્લાઉડ સુરક્ષા ચકાસણી (App Check) ઉપલબ્ધ ન હોવાથી નીચે બિલ્ટ-ઇન ક્લિનિકલ ગાઇડ બતાવી છે.\n\n"
+            msgHindi || language.equals("Hindi", ignoreCase = true) ->
+                "ℹ️ क्लाउड सुरक्षा सत्यापन (App Check) उपलब्ध न होने के कारण नीचे बिल्ट-इन क्लिनिकल गाइड दिखाई गई है।\n\n"
+            else ->
+                "ℹ️ Live App Check verification unavailable on this build — showing built-in clinical guidance below.\n\n"
         }
     }
 
@@ -1325,19 +1405,32 @@ class TriageRepository(
 
             return@withContext when (val outcome = executeGeminiWithRetry(request, apiKeyOverride)) {
                 is GeminiCallResult.Success -> Result.success(outcome.text)
-                is GeminiCallResult.NetworkError -> Result.failure(
-                    toFailureThrowable(
-                        rawMessage = outcome.message,
-                        isTimeout = outcome.isTimeout,
-                        cause = outcome.cause,
-                        explicitIsNetwork = outcome.isActualNetwork
-                    )
-                )
+                is GeminiCallResult.NetworkError -> {
+                    if (FirebaseAiEngine.isAppCheckFailure(outcome.cause)) {
+                        Log.w(TAG, "App Check failed during report explanation; using local OCR summary fallback: ${outcome.message}")
+                        com.example.utils.DevLogger.w(TAG, "Report OCR App Check fallback active: ${outcome.message}")
+                        Result.success(getReportExplanationFallback(extractedText, reportType, language))
+                    } else {
+                        Result.failure(
+                            toFailureThrowable(
+                                rawMessage = outcome.message,
+                                isTimeout = outcome.isTimeout,
+                                cause = outcome.cause,
+                                explicitIsNetwork = outcome.isActualNetwork
+                            )
+                        )
+                    }
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            Result.failure(toFailureThrowable(FirebaseAiEngine.formatReadableError(t), isTimeout = false, cause = t))
+            if (FirebaseAiEngine.isAppCheckFailure(t)) {
+                Log.w(TAG, "App Check exception during report explanation; using fallback", t)
+                Result.success(getReportExplanationFallback(extractedText, reportType, language))
+            } else {
+                Result.failure(toFailureThrowable(FirebaseAiEngine.formatReadableError(t), isTimeout = false, cause = t))
+            }
         }
     }
 
@@ -2024,6 +2117,12 @@ class TriageRepository(
                     return@withContext Result.success(aiOutcome.text.replace(Regex("[#*`_~]"), "") to false)
                 }
                 is GeminiCallResult.NetworkError -> {
+                    if (FirebaseAiEngine.isAppCheckFailure(aiOutcome.cause)) {
+                        Log.w(TAG, "App Check failed during video consult; using built-in spoken fallback: ${aiOutcome.message}")
+                        com.example.utils.DevLogger.w(TAG, "Video consult App Check fallback active: ${aiOutcome.message}")
+                        val spokenFallback = buildOfflineVideoConsultationReply(spokenMessage, language)
+                        return@withContext Result.success(spokenFallback to false)
+                    }
                     return@withContext Result.failure(
                         toFailureThrowable(
                             rawMessage = aiOutcome.message,
@@ -2037,7 +2136,23 @@ class TriageRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            Result.failure(toFailureThrowable(FirebaseAiEngine.formatReadableError(t), isTimeout = false, cause = t))
+            if (FirebaseAiEngine.isAppCheckFailure(t)) {
+                Log.w(TAG, "App Check exception during video consult; using spoken fallback", t)
+                Result.success(buildOfflineVideoConsultationReply(spokenMessage, language) to false)
+            } else {
+                Result.failure(toFailureThrowable(FirebaseAiEngine.formatReadableError(t), isTimeout = false, cause = t))
+            }
+        }
+    }
+
+    private fun buildOfflineVideoConsultationReply(spokenMessage: String, language: String): String {
+        return when {
+            language.equals("Gujarati", ignoreCase = true) ->
+                "હું તમારી તકલીફ સમજું છું. હાલ ક્લાઉડ ચકાસણી ઉપલબ્ધ ન હોવાથી પ્રાથમિક સલાહ આપું છું: પૂરતું હુંફાળું પાણી પીવો, આરામ કરો અને જો તાવ વધે, શ્વાસમાં તકલીફ થાય કે દુખાવો અસહ્ય બને તો તરત નજીકના ડૉક્ટર અથવા ૧૦૮ પર સંપર્ક કરો."
+            language.equals("Hindi", ignoreCase = true) ->
+                "मैं आपकी समस्या समझ रहा हूँ। अभी क्लाउड सत्यापन उपलब्ध न होने के कारण प्राथमिक सलाह दे रहा हूँ: पर्याप्त गुनगुना पानी पिएं, आराम करें और यदि बुखार बढ़े, सांस लेने में कठिनाई हो या दर्द तेज हो तो तुरंत नजदीकी डॉक्टर से मिलें।"
+            else ->
+                "I understand your concern. Since live cloud verification is currently bypassed on this build, here is primary guidance: stay well hydrated, rest adequately, monitor your vital signs, and consult a licensed doctor promptly if symptoms worsen or become severe."
         }
     }
 

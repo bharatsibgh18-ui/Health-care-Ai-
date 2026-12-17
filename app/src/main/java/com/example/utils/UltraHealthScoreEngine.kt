@@ -4,6 +4,7 @@ import com.example.data.local.MedicationAdherenceEntity
 import com.example.data.local.MedicineEntity
 import com.example.data.local.SleepWellnessLogEntity
 import com.example.data.local.VitalLogEntity
+import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class HealthScoreTier {
@@ -170,7 +171,7 @@ object UltraHealthScoreEngine {
                 labelHi = "नींद व रिकवरी",
                 score = sleepScore,
                 weightPercent = 15,
-                metricSummary = if (latestSleep == null) "Not logged" else String.format("%.1fh (%d/5)", latestSleep.sleepHours, latestSleep.sleepQuality)
+                metricSummary = if (latestSleep == null) "Not logged" else String.format(Locale.US, "%.1fh (%d/5)", latestSleep.sleepHours, latestSleep.sleepQuality)
             ),
             HealthPillarScore(
                 key = "vitals",
@@ -294,9 +295,9 @@ object UltraHealthScoreEngine {
         } else if (latestSleep.sleepHours < 6.5) {
             list += SmartHealthInsight(
                 id = "insight_sleep_low",
-                titleEn = "Sleep Deficit Detected (${String.format("%.1f", latestSleep.sleepHours)}h)",
-                titleGu = "ઓછી ઊંઘ નોંધાઈ (${String.format("%.1f", latestSleep.sleepHours)} કલાક)",
-                titleHi = "नींद की कमी दर्ज (${String.format("%.1f", latestSleep.sleepHours)} घंटे)",
+                titleEn = "Sleep Deficit Detected (${String.format(Locale.US, "%.1f", latestSleep.sleepHours)}h)",
+                titleGu = "ઓછી ઊંઘ નોંધાઈ (${String.format(Locale.US, "%.1f", latestSleep.sleepHours)} કલાક)",
+                titleHi = "नींद की कमी दर्ज (${String.format(Locale.US, "%.1f", latestSleep.sleepHours)} घंटे)",
                 detailEn = "Aim for 7–8 hours tonight to lower cortisol and support immune recovery.",
                 detailGu = "તણાવ ઘટાડવા અને રોગપ્રતિકારક શક્તિ માટે આજે રાત્રે 7–8 કલાક ઊંઘ લો.",
                 detailHi = "तनाव कम करने और इम्युनिटी बढ़ाने के लिए आज रात 7–8 घंटे सोएं।",

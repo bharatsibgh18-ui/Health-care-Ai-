@@ -1,7 +1,7 @@
 {
   "name": "health-care-ai-windows",
-  "version": "21.0.0",
-  "description": "Health Care AI - Windows Desktop Clinical Triage & Wellness Assistant",
+  "version": "24.0.0",
+  "description": "Health Care AI - Complete Windows Desktop Clinical Triage, Vitals, Body Map, Calculators & Wellness Suite",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -38,7 +38,7 @@
     "win": {
       "target": [
         {
-          "target": "nsis",
+          "target": "portable",
           "arch": [
             "x64"
           ]
@@ -46,7 +46,7 @@
       ],
       "icon": "icon.ico",
       "signAndEditExecutable": false,
-      "artifactName": "Health_Care_AI.exe"
+      "artifactName": "Health_Care_AI_v24.exe"
     },
     "nsis": {
       "oneClick": false,

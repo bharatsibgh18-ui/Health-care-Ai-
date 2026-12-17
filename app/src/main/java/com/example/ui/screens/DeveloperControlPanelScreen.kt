@@ -169,6 +169,18 @@ fun DeveloperControlPanelScreen(
     var upgradeMandatory by remember(devAppConfig.configVersion) {
         mutableStateOf(devAppConfig.upgradeMandatory)
     }
+    val savedReleaseLinks = remember(devAppConfig.configVersion) {
+        com.example.utils.AppUpgradeDownloadHelper.loadReleaseLinks(context)
+    }
+    var apkReleaseUrl by remember(devAppConfig.configVersion) {
+        mutableStateOf(savedReleaseLinks.apkDownloadUrl)
+    }
+    var aabReleaseUrl by remember(devAppConfig.configVersion) {
+        mutableStateOf(savedReleaseLinks.aabDownloadUrl)
+    }
+    var exeReleaseUrl by remember(devAppConfig.configVersion) {
+        mutableStateOf(savedReleaseLinks.exeDownloadUrl)
+    }
 
     // App Controls state synced with persisted config
     var bannerNotice by remember(devAppConfig.configVersion) { mutableStateOf(devAppConfig.appBannerNotice) }
@@ -659,6 +671,33 @@ fun DeveloperControlPanelScreen(
                                         modifier = Modifier.fillMaxWidth().testTag("dev_upgrade_url_input")
                                     )
 
+                                    OutlinedTextField(
+                                        value = apkReleaseUrl,
+                                        onValueChange = { apkReleaseUrl = it },
+                                        label = { Text("Direct ${com.example.utils.ApkShareHelper.releaseApkFileName()} URL") },
+                                        placeholder = { Text("https://.../Health_Care_AI_v${com.example.BuildConfig.VERSION_CODE}.apk") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("dev_apk_release_url_input")
+                                    )
+
+                                    OutlinedTextField(
+                                        value = aabReleaseUrl,
+                                        onValueChange = { aabReleaseUrl = it },
+                                        label = { Text("Direct ${com.example.utils.ApkShareHelper.releaseAabFileName()} URL") },
+                                        placeholder = { Text("https://.../Health_Care_AI_v${com.example.BuildConfig.VERSION_CODE}.aab") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("dev_aab_release_url_input")
+                                    )
+
+                                    OutlinedTextField(
+                                        value = exeReleaseUrl,
+                                        onValueChange = { exeReleaseUrl = it },
+                                        label = { Text("Direct ${com.example.utils.ApkShareHelper.releaseExeFileName()} URL") },
+                                        placeholder = { Text("https://.../Health_Care_AI_v${com.example.BuildConfig.VERSION_CODE}.exe") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("dev_exe_release_url_input")
+                                    )
+
                                     FeatureToggleRow(
                                         title = tr(
                                             "Mandatory Upgrade (Keep prompt until downloaded)",
@@ -672,6 +711,14 @@ fun DeveloperControlPanelScreen(
 
                                     Button(
                                         onClick = {
+                                            com.example.utils.AppUpgradeDownloadHelper.saveReleaseLinks(
+                                                context = context,
+                                                config = com.example.utils.ReleaseLinksConfig(
+                                                    apkDownloadUrl = apkReleaseUrl,
+                                                    aabDownloadUrl = aabReleaseUrl,
+                                                    exeDownloadUrl = exeReleaseUrl
+                                                )
+                                            )
                                             viewModel.publishPublicAppUpgrade(
                                                 targetVersion = upgradeVersion,
                                                 title = upgradeTitle,
@@ -788,9 +835,9 @@ fun DeveloperControlPanelScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     tr(
-                                        "Share Upgraded HealthCareAI_v${com.example.BuildConfig.VERSION_NAME}.apk",
-                                        "અપગ્રેડેડ HealthCareAI_v${com.example.BuildConfig.VERSION_NAME}.apk શેર કરો",
-                                        "अपग्रेडेड HealthCareAI_v${com.example.BuildConfig.VERSION_NAME}.apk शेयर करें"
+                                        "Share Upgraded ${com.example.utils.ApkShareHelper.releaseApkFileName()}",
+                                        "અપગ્રેડેડ ${com.example.utils.ApkShareHelper.releaseApkFileName()} શેર કરો",
+                                        "अपग्रेडेड ${com.example.utils.ApkShareHelper.releaseApkFileName()} शेयर करें"
                                     )
                                 )
                             }

@@ -18,14 +18,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.outlined.DirectionsRun
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Emergency
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.History
@@ -76,6 +85,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.components.AppMenuHubSheet
 import com.example.ui.screens.AiMedicineAdvisorScreen
 import com.example.ui.screens.AiVideoCallScreen
 import com.example.ui.screens.AnimatedSplashScreen
@@ -92,6 +102,7 @@ import com.example.ui.screens.FamilyCareScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.MedicalReportScannerScreen
 import com.example.ui.screens.MedicineReminderScreen
+import com.example.ui.screens.OfflineCalculatorsScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SmartHubScreen
 import com.example.ui.screens.StepCounterScreen
@@ -222,7 +233,15 @@ fun MediAssistApp(viewModel: MediAssistViewModel) {
     val devAppConfig by viewModel.devAppConfig.collectAsState()
     val dismissedUpgradeVersion by viewModel.dismissedUpgradeConfigVersion.collectAsState()
     val selectedLanguage by viewModel.selectedLanguage.collectAsState()
+    val showAppMenuSheet by viewModel.showAppMenuSheet.collectAsState()
     val context = LocalContext.current
+
+    if (showAppMenuSheet && authSession.isLoggedIn && currentScreen != AppScreen.AUTH_LOGIN) {
+        AppMenuHubSheet(
+            viewModel = viewModel,
+            onDismiss = { viewModel.dismissAppMenu() }
+        )
+    }
 
     val showDeveloperPushFallbackAlert = authSession.isDeveloper && pendingInAppAlert != null
     if (showDeveloperPushFallbackAlert) {
@@ -473,101 +492,150 @@ fun MediAssistApp(viewModel: MediAssistViewModel) {
                     header = {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(vertical = 12.dp)
+                            modifier = Modifier.padding(vertical = 8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.HealthAndSafety,
-                                contentDescription = "Health Care AI",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(bottom = 4.dp)
-                            )
+                            IconButton(
+                                onClick = { viewModel.openAppMenu() },
+                                modifier = Modifier.testTag("rail_app_menu_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Apps,
+                                    contentDescription = tr("App Menu", "એપ મેનુ", "ऐप मेनू"),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             Text(
-                                text = tr("Health AI", "હેલ્થ AI", "हेल्थ AI"),
-                                style = MaterialTheme.typography.labelMedium
+                                text = tr("Menu", "મેનુ", "मेनू"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 ) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        Spacer(modifier = Modifier.height(6.dp))
 
-                    NavigationRailItem(
-                        selected = currentScreen == AppScreen.TRIAGE_CHAT,
-                        onClick = { navigateTo(AppScreen.TRIAGE_CHAT) },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentScreen == AppScreen.TRIAGE_CHAT) Icons.Filled.HealthAndSafety else Icons.Outlined.HealthAndSafety,
-                                contentDescription = stringResource(R.string.nav_triage)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_triage), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("nav_triage_tab")
-                    )
+                        NavigationRailItem(
+                            selected = currentScreen == AppScreen.TRIAGE_CHAT,
+                            onClick = { navigateTo(AppScreen.TRIAGE_CHAT) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.TRIAGE_CHAT) Icons.Filled.HealthAndSafety else Icons.Outlined.HealthAndSafety,
+                                    contentDescription = stringResource(R.string.nav_triage)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_triage), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_triage_tab")
+                        )
 
-                    NavigationRailItem(
-                        selected = currentScreen == AppScreen.WATER_REMINDER,
-                        onClick = { navigateTo(AppScreen.WATER_REMINDER) },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentScreen == AppScreen.WATER_REMINDER) Icons.Filled.WaterDrop else Icons.Outlined.WaterDrop,
-                                contentDescription = stringResource(R.string.nav_water)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_water), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("nav_water_tab")
-                    )
+                        NavigationRailItem(
+                            selected = currentScreen == AppScreen.ULTRA_HEALTH_HUB,
+                            onClick = { viewModel.openUltraHealthHub() },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.ULTRA_HEALTH_HUB) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome,
+                                    contentDescription = tr("Ultra Hub", "અલ્ટ્રા હબ", "अल्ट्रा हब")
+                                )
+                            },
+                            label = { Text(tr("Ultra Hub", "અલ્ટ્રા હબ", "अल्ट्रा हब"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_ultra_hub_rail_tab")
+                        )
 
-                    NavigationRailItem(
-                        selected = currentScreen == AppScreen.STEP_COUNTER,
-                        onClick = { navigateTo(AppScreen.STEP_COUNTER) },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentScreen == AppScreen.STEP_COUNTER) Icons.AutoMirrored.Filled.DirectionsRun else Icons.AutoMirrored.Outlined.DirectionsRun,
-                                contentDescription = stringResource(R.string.step_counter_title)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_steps), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("nav_steps_rail_tab")
-                    )
+                        NavigationRailItem(
+                            selected = currentScreen == AppScreen.SMART_HUB,
+                            onClick = { navigateTo(AppScreen.SMART_HUB) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.SMART_HUB) Icons.Filled.Dashboard else Icons.Outlined.Dashboard,
+                                    contentDescription = tr("Smart Hub", "સ્માર્ટ હબ", "स्मार्ट हब")
+                                )
+                            },
+                            label = { Text(tr("Smart Hub", "સ્માર્ટ હબ", "स्मार्ट हब"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_smart_hub_rail_tab")
+                        )
 
-                    NavigationRailItem(
-                        selected = currentScreen == AppScreen.EMERGENCY_GUIDE,
-                        onClick = { navigateTo(AppScreen.EMERGENCY_GUIDE) },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentScreen == AppScreen.EMERGENCY_GUIDE) Icons.Filled.Emergency else Icons.Outlined.Emergency,
-                                contentDescription = stringResource(R.string.nav_emergency),
-                                tint = if (currentScreen == AppScreen.EMERGENCY_GUIDE) EmergencyRed else LocalContentColor.current
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_emergency), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("nav_emergency_tab")
-                    )
+                        NavigationRailItem(
+                            selected = currentScreen == AppScreen.OFFLINE_CALCULATORS,
+                            onClick = { navigateTo(AppScreen.OFFLINE_CALCULATORS) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.OFFLINE_CALCULATORS) Icons.Filled.Calculate else Icons.Outlined.Calculate,
+                                    contentDescription = tr("Calculators", "કેલ્ક્યુલેટર", "कैलकुलेटर")
+                                )
+                            },
+                            label = { Text(tr("Calc", "ગણતરી", "कैलकु"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_calculators_rail_tab")
+                        )
 
-                    NavigationRailItem(
-                        selected = currentScreen == AppScreen.HISTORY,
-                        onClick = { navigateTo(AppScreen.HISTORY) },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentScreen == AppScreen.HISTORY) Icons.Filled.History else Icons.Outlined.History,
-                                contentDescription = stringResource(R.string.nav_history)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_history), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("nav_history_tab")
-                    )
+                        NavigationRailItem(
+                            selected = currentScreen == AppScreen.WATER_REMINDER,
+                            onClick = { navigateTo(AppScreen.WATER_REMINDER) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.WATER_REMINDER) Icons.Filled.WaterDrop else Icons.Outlined.WaterDrop,
+                                    contentDescription = stringResource(R.string.nav_water)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_water), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_water_tab")
+                        )
 
-                    NavigationRailItem(
-                        selected = currentScreen == AppScreen.PROFILE,
-                        onClick = { navigateTo(AppScreen.PROFILE) },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentScreen == AppScreen.PROFILE) Icons.Filled.Person else Icons.Outlined.Person,
-                                contentDescription = stringResource(R.string.nav_profile)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_profile), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("nav_profile_tab")
-                    )
+                        NavigationRailItem(
+                            selected = currentScreen == AppScreen.STEP_COUNTER,
+                            onClick = { navigateTo(AppScreen.STEP_COUNTER) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.STEP_COUNTER) Icons.AutoMirrored.Filled.DirectionsRun else Icons.AutoMirrored.Outlined.DirectionsRun,
+                                    contentDescription = stringResource(R.string.step_counter_title)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_steps), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_steps_rail_tab")
+                        )
+
+                        NavigationRailItem(
+                            selected = currentScreen == AppScreen.EMERGENCY_GUIDE,
+                            onClick = { navigateTo(AppScreen.EMERGENCY_GUIDE) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.EMERGENCY_GUIDE) Icons.Filled.Emergency else Icons.Outlined.Emergency,
+                                    contentDescription = stringResource(R.string.nav_emergency),
+                                    tint = if (currentScreen == AppScreen.EMERGENCY_GUIDE) EmergencyRed else LocalContentColor.current
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_emergency), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_emergency_tab")
+                        )
+
+                        NavigationRailItem(
+                            selected = currentScreen == AppScreen.HISTORY,
+                            onClick = { navigateTo(AppScreen.HISTORY) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.HISTORY) Icons.Filled.History else Icons.Outlined.History,
+                                    contentDescription = stringResource(R.string.nav_history)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_history), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_history_tab")
+                        )
+
+                        NavigationRailItem(
+                            selected = currentScreen == AppScreen.PROFILE,
+                            onClick = { navigateTo(AppScreen.PROFILE) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.PROFILE) Icons.Filled.Person else Icons.Outlined.Person,
+                                    contentDescription = stringResource(R.string.nav_profile)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_profile), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_profile_tab")
+                        )
+                    }
                 }
 
                 // Window content container with responsive layout
@@ -587,7 +655,7 @@ fun MediAssistApp(viewModel: MediAssistViewModel) {
                 }
             }
         } else {
-            // Handheld / Compact Screen layout (5 clean NavigationBar destinations, single WindowInsets pass)
+            // Handheld / Compact Screen layout (5 primary NavigationBar destinations + full App Menu drawer/sheet)
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -613,22 +681,41 @@ fun MediAssistApp(viewModel: MediAssistViewModel) {
                         )
 
                         NavigationBarItem(
-                            selected = currentScreen == AppScreen.WATER_REMINDER,
-                            onClick = { navigateTo(AppScreen.WATER_REMINDER) },
+                            selected = currentScreen == AppScreen.ULTRA_HEALTH_HUB,
+                            onClick = { viewModel.openUltraHealthHub() },
                             icon = {
                                 Icon(
-                                    imageVector = if (currentScreen == AppScreen.WATER_REMINDER) Icons.Filled.WaterDrop else Icons.Outlined.WaterDrop,
-                                    contentDescription = stringResource(R.string.nav_water)
+                                    imageVector = if (currentScreen == AppScreen.ULTRA_HEALTH_HUB) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome,
+                                    contentDescription = tr("Ultra Hub", "અલ્ટ્રા હબ", "अल्ट्रा हब")
                                 )
                             },
                             label = {
                                 Text(
-                                    stringResource(R.string.nav_water),
+                                    tr("Ultra", "અલ્ટ્રા", "अल्ट्रा"),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
-                            modifier = Modifier.testTag("nav_water_tab")
+                            modifier = Modifier.testTag("nav_ultra_hub_tab")
+                        )
+
+                        NavigationBarItem(
+                            selected = currentScreen == AppScreen.SMART_HUB,
+                            onClick = { navigateTo(AppScreen.SMART_HUB) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.SMART_HUB) Icons.Filled.Dashboard else Icons.Outlined.Dashboard,
+                                    contentDescription = tr("Smart Hub", "સ્માર્ટ હબ", "स्मार्ट हब")
+                                )
+                            },
+                            label = {
+                                Text(
+                                    tr("Smart", "સ્માર્ટ", "स्मार्ट"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.testTag("nav_smart_hub_tab")
                         )
 
                         NavigationBarItem(
@@ -649,25 +736,6 @@ fun MediAssistApp(viewModel: MediAssistViewModel) {
                                 )
                             },
                             modifier = Modifier.testTag("nav_emergency_tab")
-                        )
-
-                        NavigationBarItem(
-                            selected = currentScreen == AppScreen.HISTORY,
-                            onClick = { navigateTo(AppScreen.HISTORY) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentScreen == AppScreen.HISTORY) Icons.Filled.History else Icons.Outlined.History,
-                                    contentDescription = stringResource(R.string.nav_history)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    stringResource(R.string.nav_history),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            modifier = Modifier.testTag("nav_history_tab")
                         )
 
                         NavigationBarItem(
@@ -761,6 +829,7 @@ private fun AppScreenContent(
         }
         AppScreen.AI_MEDICINE_ADVISOR -> AiMedicineAdvisorScreen(viewModel = viewModel)
         AppScreen.ULTRA_HEALTH_HUB -> UltraHealthHubScreen(viewModel = viewModel)
+        AppScreen.OFFLINE_CALCULATORS -> OfflineCalculatorsScreen(viewModel = viewModel)
         AppScreen.AUTH_LOGIN -> AuthScreen(
             viewModel = viewModel,
             onAuthSuccess = { viewModel.setScreen(AppScreen.TRIAGE_CHAT) }

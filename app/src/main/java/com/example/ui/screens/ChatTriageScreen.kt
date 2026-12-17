@@ -32,9 +32,11 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Healing
@@ -1036,6 +1038,22 @@ fun ChatTriageScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    IconButton(
+                        onClick = { viewModel.openAppMenu() },
+                        modifier = Modifier.testTag("main_app_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Apps,
+                            contentDescription = tr(
+                                "Open App Menu",
+                                "સંપૂર્ણ એપ મેનુ ખોલો",
+                                "ऐप मेनू खोलें"
+                            ),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
@@ -1149,6 +1167,61 @@ fun ChatTriageScreen(
                             expanded = moreMenuExpanded,
                             onDismissRequest = { moreMenuExpanded = false }
                         ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        tr(
+                                            "Full App Menu & Downloads",
+                                            "સંપૂર્ણ એપ મેનુ અને ડાઉનલોડ્સ",
+                                            "संपूर्ण ऐप मेनू और डाउनलोड"
+                                        ),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    viewModel.openAppMenu()
+                                },
+                                modifier = Modifier.testTag("open_full_app_menu_item")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        tr(
+                                            "Offline Calculators & Lab Ranges",
+                                            "ઓફલાઇન કેલ્ક્યુલેટર અને લેબ રેન્જ",
+                                            "ऑफ़लाइन कैलकुलेटर व लैब रेंज"
+                                        ),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.Calculate, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    viewModel.setScreen(AppScreen.OFFLINE_CALCULATORS)
+                                },
+                                modifier = Modifier.testTag("open_offline_calculators_menu_btn")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        tr(
+                                            "Interactive Body Map (Offline)",
+                                            "ઇન્ટરેક્ટિવ બોડી મેપ (ઓફલાઇન)",
+                                            "इंटरैक्टिव बॉडी मैप (ऑफ़लाइन)"
+                                        ),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.AccessibilityNew, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    viewModel.openUltraHealthHub(UltraHealthTab.BODY_MAP)
+                                },
+                                modifier = Modifier.testTag("open_body_map_menu_btn")
+                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -2509,6 +2582,18 @@ fun WelcomeTriageView(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            SuggestionChip(
+                onClick = { onOpenScreen(AppScreen.OFFLINE_CALCULATORS) },
+                label = { Text(trLang(selectedLanguage, "Calculators", "કેલ્ક્યુલેટર", "कैलकुलेटर"), fontWeight = FontWeight.Bold) },
+                icon = { Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) },
+                modifier = Modifier.testTag("home_quick_calculators")
+            )
+            SuggestionChip(
+                onClick = { onOpenUltraTab(UltraHealthTab.BODY_MAP) },
+                label = { Text(trLang(selectedLanguage, "Body Map", "બોડી મેપ", "बॉडी मैप"), fontWeight = FontWeight.Bold) },
+                icon = { Icon(Icons.Default.AccessibilityNew, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) },
+                modifier = Modifier.testTag("home_quick_body_map")
+            )
             if (devAppConfig.ultraHubFeatureEnabled) {
                 SuggestionChip(
                     onClick = { onOpenScreen(AppScreen.ULTRA_HEALTH_HUB) },

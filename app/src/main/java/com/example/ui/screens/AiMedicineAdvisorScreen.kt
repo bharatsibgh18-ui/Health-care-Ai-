@@ -64,6 +64,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +93,8 @@ fun AiMedicineAdvisorScreen(
     val result by viewModel.medicineAdvisorResult.collectAsStateWithLifecycle()
     val isAnalyzing by viewModel.isAnalyzingMedicineAdvisor.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var symptomInput by remember { mutableStateOf("") }
     var severityValue by remember { mutableFloatStateOf(4f) }
@@ -310,11 +314,15 @@ fun AiMedicineAdvisorScreen(
 
                         Button(
                             onClick = {
-                                viewModel.evaluateMedicineAdvisor(
-                                    symptomOrIllness = symptomInput.ifBlank { "Fever & Headache" },
-                                    severity = severityInt,
-                                    duration = selectedDuration
-                                )
+                                try {
+                                    try { focusManager.clearFocus(force = true) } catch (_: Throwable) {}
+                                    try { keyboardController?.hide() } catch (_: Throwable) {}
+                                    viewModel.evaluateMedicineAdvisor(
+                                        symptomOrIllness = symptomInput.ifBlank { "Fever & Headache" },
+                                        severity = severityInt,
+                                        duration = selectedDuration
+                                    )
+                                } catch (_: Throwable) {}
                             },
                             enabled = !isAnalyzing,
                             shape = RoundedCornerShape(12.dp),

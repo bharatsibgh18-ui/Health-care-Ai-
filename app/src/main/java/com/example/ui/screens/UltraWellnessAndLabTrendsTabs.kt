@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import com.example.data.local.ScannedReportEntity
 import com.example.data.local.SleepWellnessLogEntity
 import com.example.data.local.UserProfileEntity
@@ -250,7 +251,7 @@ fun UltraWellnessAndSleepTab(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(tr("Sleep Duration", "ઊંઘના કલાક", "नींद के घंटे"), style = MaterialTheme.typography.labelLarge)
             Text(
-                text = String.format("%.1f hrs", sleepHoursSlider),
+                text = String.format(Locale.US, "%.1f hrs", sleepHoursSlider),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = UltraVioletEnd
@@ -319,7 +320,7 @@ fun UltraWellnessAndSleepTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${entry.dateKey} • ${String.format("%.1f", entry.sleepHours)} hrs (${entry.sleepQuality}/5★)",
+                                text = "${entry.dateKey} • ${String.format(Locale.US, "%.1f", entry.sleepHours)} hrs (${entry.sleepQuality}/5★)",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
                             )

@@ -98,6 +98,9 @@ interface TriageDao {
     @Query("DELETE FROM chat_messages")
     suspend fun clearAllMessages()
 
+    @Query("DELETE FROM chat_messages WHERE id = :id")
+    suspend fun deleteMessageById(id: Long)
+
     // User profile
     @Query("SELECT * FROM user_profile WHERE id = 1 LIMIT 1")
     fun getUserProfile(): Flow<UserProfileEntity?>

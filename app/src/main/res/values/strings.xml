@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Health Care AI</string>
     <string name="app_subtitle">Virtual Medical Triage</string>
 
@@ -230,6 +230,17 @@
     <string name="startup_permissions_dialog_title">Welcome to Health Care AI</string>
     <string name="startup_permissions_dialog_desc">To provide live hospital distance, step counting, prescription scanning, voice input, and timely medicine reminders, please allow the required permissions.</string>
     <string name="btn_grant_all_permissions">Grant All Permissions</string>
-    <string name="widget_health_summary_label">Health Care AI Daily Summary</string>
-    <string name="widget_health_summary_desc">Live Health Score, daily steps, hydration, medicine streak, and 1-tap SOS &amp; AI Doctor.</string>
+    <string name="widget_health_summary_label" tools:ignore="MissingTranslation">Health Care AI Daily Summary</string>
+    <string name="widget_health_summary_desc" tools:ignore="MissingTranslation">Live Health Score, daily steps, hydration, medicine streak, and 1-tap SOS &amp; AI Doctor.</string>
+    <string name="widget_default_title" translatable="false">Health Care AI Ultra</string>
+    <string name="widget_default_tier" translatable="false">Strong • 0d Streak</string>
+    <string name="widget_default_score" translatable="false">78</string>
+    <string name="widget_score_suffix" translatable="false">/100</string>
+    <string name="widget_steps_label" translatable="false">STEPS</string>
+    <string name="widget_steps_default" translatable="false">0 / 8000</string>
+    <string name="widget_water_label" translatable="false">WATER</string>
+    <string name="widget_water_default" translatable="false">0 / 2500 ml</string>
+    <string name="widget_med_default" translatable="false">Rx: No dose due</string>
+    <string name="widget_sos_btn" translatable="false">SOS • Medical ID</string>
+    <string name="widget_ai_btn" translatable="false">Ask AI Doctor</string>
 </resources>

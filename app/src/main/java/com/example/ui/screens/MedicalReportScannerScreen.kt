@@ -107,6 +107,7 @@ fun MedicalReportScannerScreen(
     val extractedText by viewModel.ocrExtractedText.collectAsState()
     val aiExplanation by viewModel.ocrAiExplanation.collectAsState()
     val scanError by viewModel.ocrErrorMessage.collectAsState()
+    val canRetryOcr by viewModel.canRetryOcrExplain.collectAsState()
     val scannedReports by viewModel.scannedReports.collectAsState()
 
     val reportTypeOptions = listOf(
@@ -425,29 +426,41 @@ fun MedicalReportScannerScreen(
                 }
             }
 
-            // 3. Error State
+            // 3. Error State (with direct AI Retry button)
             scanError?.let { err ->
                 item {
                     Card(
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("ocr_error_card")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "⚠️ $err",
+                                text = err,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f)
+                                color = MaterialTheme.colorScheme.onErrorContainer
                             )
-                            TextButton(onClick = { viewModel.clearOcrScan() }) {
-                                Text(
-                                    tr("Dismiss", "બંધ કરો", "बंद करें"),
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                if (canRetryOcr) {
+                                    Button(
+                                        onClick = { viewModel.retryLastOcrExplain() },
+                                        modifier = Modifier.testTag("ocr_retry_explain_btn")
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(tr("Retry AI Explain", "ફરી પ્રયાસ કરો (Retry)", "पुनः प्रयास करें"))
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                TextButton(onClick = { viewModel.clearOcrScan() }) {
+                                    Text(
+                                        tr("Dismiss", "બંધ કરો", "बंद करें"),
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
                             }
                         }
                     }

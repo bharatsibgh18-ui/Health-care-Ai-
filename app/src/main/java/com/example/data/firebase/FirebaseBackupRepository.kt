@@ -175,6 +175,20 @@ class FirebaseBackupRepository(private val context: Context) {
     }
 
     private fun parseDevAppConfig(doc: DocumentSnapshot): DeveloperAppConfigEntity {
+        val apkUrl = doc.getString("apkDownloadUrl") ?: ""
+        val aabUrl = doc.getString("aabDownloadUrl") ?: ""
+        val exeUrl = doc.getString("exeDownloadUrl") ?: ""
+        if (apkUrl.isNotBlank() || aabUrl.isNotBlank() || exeUrl.isNotBlank()) {
+            val current = com.example.utils.AppUpgradeDownloadHelper.loadReleaseLinks(context)
+            com.example.utils.AppUpgradeDownloadHelper.saveReleaseLinks(
+                context,
+                com.example.utils.ReleaseLinksConfig(
+                    apkDownloadUrl = apkUrl.ifBlank { current.apkDownloadUrl },
+                    aabDownloadUrl = aabUrl.ifBlank { current.aabDownloadUrl },
+                    exeDownloadUrl = exeUrl.ifBlank { current.exeDownloadUrl }
+                )
+            )
+        }
         return DeveloperAppConfigEntity(
             id = 1,
             appBannerNotice = doc.getString("appBannerNotice") ?: "",
@@ -211,6 +225,7 @@ class FirebaseBackupRepository(private val context: Context) {
         return try {
             val firestore = getFirestoreOrNull()
                 ?: return Result.failure(IllegalStateException("Cloud sync unavailable"))
+            val links = com.example.utils.AppUpgradeDownloadHelper.loadReleaseLinks(context)
             val map = hashMapOf(
                 "appBannerNotice" to config.appBannerNotice,
                 "publicDoctorConsultEnabled" to config.publicDoctorConsultEnabled,
@@ -235,7 +250,10 @@ class FirebaseBackupRepository(private val context: Context) {
                 "splashSchoolNameText" to config.splashSchoolNameText,
                 "maintenanceModeEnabled" to config.maintenanceModeEnabled,
                 "maintenanceMessage" to config.maintenanceMessage,
-                "supportContactPhone" to config.supportContactPhone
+                "supportContactPhone" to config.supportContactPhone,
+                "apkDownloadUrl" to links.apkDownloadUrl,
+                "aabDownloadUrl" to links.aabDownloadUrl,
+                "exeDownloadUrl" to links.exeDownloadUrl
             )
             firestore.collection("app_config").document("global").set(map).await()
             Result.success(Unit)

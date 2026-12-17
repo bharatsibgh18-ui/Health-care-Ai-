@@ -2,128 +2,543 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Health Care AI</title>
+  <title>Health Care AI v24.0</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body class="theme-dark">
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-badge">+</div>
         <div>
           <h1>Health Care AI</h1>
-          <p id="brandSubtitle">Clinical Desktop v21.0</p>
+          <p id="brandSubtitle">Clinical Suite v24.0</p>
         </div>
       </div>
 
+      <div id="networkPill" class="net-pill">Checking connectivity...</div>
+
       <nav class="nav-list">
-        <button id="navTriage" class="nav-btn active" data-tab="triage">AI Triage Chat</button>
-        <button id="navWellness" class="nav-btn" data-tab="wellness">Water &amp; Medicines</button>
-        <button id="navEmergency" class="nav-btn" data-tab="emergency">Emergency Guide</button>
-        <button id="navProfile" class="nav-btn" data-tab="profile">Health Profile &amp; Key</button>
+        <div class="nav-group-title" id="grpCommand">Command &amp; AI</div>
+        <button id="navTriage" class="nav-btn active" data-tab="triage">AI Triage &amp; Reports</button>
+        <button id="navVideo" class="nav-btn" data-tab="video">AI Video Consult</button>
+        <button id="navUltra" class="nav-btn" data-tab="ultra">Ultra Health Hub</button>
+        <button id="navSmart" class="nav-btn" data-tab="smart">Smart Clinical Hub</button>
+
+        <div class="nav-group-title" id="grpOffline">Offline Clinical Tools</div>
+        <button id="navBodyMap" class="nav-btn" data-tab="bodymap">Interactive Body Map</button>
+        <button id="navCalc" class="nav-btn" data-tab="labs">Calculators &amp; Lab Ranges</button>
+
+        <div class="nav-group-title" id="grpTrackers">Trackers &amp; Family</div>
+        <button id="navVitals" class="nav-btn" data-tab="vitals">Vitals, Steps &amp; Symptoms</button>
+        <button id="navWellness" class="nav-btn" data-tab="wellness">Water, Meds &amp; Advisor</button>
+        <button id="navFamily" class="nav-btn" data-tab="family">Family Care &amp; PM-JAY</button>
+
+        <div class="nav-group-title" id="grpRecords">Care &amp; Profile</div>
+        <button id="navEmergency" class="nav-btn danger-nav" data-tab="emergency">Emergency SOS 112 / 108</button>
+        <button id="navHistory" class="nav-btn" data-tab="history">History &amp; Health Passport</button>
+        <button id="navProfile" class="nav-btn" data-tab="profile">Profile, QR ID &amp; Settings</button>
       </nav>
 
-      <div class="lang-box">
-        <label id="langLabel" for="languageSelect">Language</label>
-        <select id="languageSelect">
-          <option value="English">English</option>
-          <option value="Gujarati">ગુજરાતી (Gujarati)</option>
-          <option value="Hindi">हिन्दी (Hindi)</option>
-        </select>
+      <div class="sidebar-footer">
+        <div class="lang-box">
+          <label id="langLabel" for="languageSelect">Language</label>
+          <select id="languageSelect">
+            <option value="English">English</option>
+            <option value="Gujarati">ગુજરાતી (Gujarati)</option>
+            <option value="Hindi">हिन्दी (Hindi)</option>
+          </select>
+        </div>
+        <button id="themeToggleBtn" type="button" class="ghost-btn full-w">Switch Light / Dark</button>
       </div>
     </aside>
 
     <main class="main-panel">
+      <!-- 1. AI Triage & Report Scanner -->
       <section id="tab-triage" class="tab-view active">
         <header class="panel-header">
           <div>
-            <h2 id="triageTitle">AI Symptom &amp; Clinical Triage</h2>
-            <p id="triageSub" class="sub">Personalized clinical support in English, Gujarati, and Hindi</p>
+            <h2 id="triageTitle">AI Symptom &amp; Prescription Triage</h2>
+            <p id="triageSub" class="sub">Instant responses via Gemini Cloud AI or built-in Offline Clinical Triage Engine</p>
           </div>
-          <button id="clearChatBtn" class="ghost-btn">Clear Chat</button>
+          <div class="btn-row">
+            <label for="reportFileInput" class="ghost-btn file-label" id="attachBtnLabel">Attach Report/Photo</label>
+            <input id="reportFileInput" type="file" accept="image/*,.txt,.csv,.json" hidden />
+            <button id="speakLastBtn" type="button" class="ghost-btn">Speak Reply</button>
+            <button id="clearChatBtn" type="button" class="ghost-btn">Clear Chat</button>
+          </div>
         </header>
+
+        <div id="attachmentBadge" class="attachment-badge hidden">
+          <span id="attachmentName"></span>
+          <button id="clearAttachmentBtn" type="button" class="mini-close">✕</button>
+        </div>
 
         <div class="chip-row">
           <button id="chipFever" class="chip-btn" data-symptom="I have mild fever and body ache since yesterday">Fever &amp; Body Ache</button>
-          <button id="chipHeadache" class="chip-btn" data-symptom="I have mild headache and eye strain">Headache</button>
-          <button id="chipLab" class="chip-btn" data-symptom="What are normal fasting blood sugar and HbA1c values?">Lab Values</button>
-          <button id="chipAcidity" class="chip-btn" data-symptom="Safe home care for acidity and bloating">Acidity Relief</button>
+          <button id="chipHeadache" class="chip-btn" data-symptom="I have throbbing headache and eye strain">Headache</button>
+          <button id="chipLab" class="chip-btn" data-symptom="Explain normal fasting blood sugar, HbA1c, and CBC values">Lab Values</button>
+          <button id="chipAcidity" class="chip-btn" data-symptom="Safe home care for acidity and stomach bloating">Acidity Relief</button>
+          <button id="chipMed" class="chip-btn" data-symptom="Explain Paracetamol vs Ibuprofen safe dosing and precautions">Medicine Info</button>
         </div>
 
         <div id="chatMessages" class="chat-feed"></div>
 
         <form id="chatForm" class="composer">
-          <input id="chatInput" type="text" placeholder="Describe your symptoms or health question..." autocomplete="off" />
+          <input id="chatInput" type="text" placeholder="Describe symptoms, ask medicine safety, or analyze a report..." autocomplete="off" />
           <button id="sendBtn" type="submit" class="primary-btn">Send</button>
         </form>
       </section>
 
+      <!-- 2. AI Video Consult -->
+      <section id="tab-video" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="videoTitle">AI Live Video &amp; Vision Consultation</h2>
+            <p id="videoSub" class="sub">Turn on webcam to capture a visual snapshot (skin rash, eye, throat, prescription) for AI evaluation</p>
+          </div>
+          <div class="btn-row">
+            <button id="startCamBtn" type="button" class="primary-btn">Start Camera</button>
+            <button id="captureSnapBtn" type="button" class="ghost-btn">Capture Snapshot &amp; Send to Triage</button>
+            <button id="stopCamBtn" type="button" class="ghost-btn">Stop</button>
+          </div>
+        </header>
+        <div class="grid-two">
+          <div class="card">
+            <h3>Live Patient Video Feed</h3>
+            <div class="video-box">
+              <video id="videoPreview" autoplay playsinline muted></video>
+              <canvas id="videoCanvas" hidden></canvas>
+              <div id="videoPlaceholder" class="video-placeholder">Camera is off. Click "Start Camera" to begin live consult.</div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Consultation Notes &amp; Quick Ask</h3>
+            <form id="videoAskForm" class="form-grid">
+              <label><span>Describe what camera shows</span><input id="videoQuestionInput" type="text" placeholder="e.g. Red rash on forearm or check medicine label" /></label>
+              <button type="submit" class="primary-btn">Analyze with AI</button>
+            </form>
+            <div id="videoReplyBox" class="reply-box">Consultation response will appear here.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Ultra Health Hub -->
+      <section id="tab-ultra" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="ultraTitle">Ultra Health Command Center</h2>
+            <p id="ultraSub" class="sub">Real-time Health Score, Daily Streaks, Nutrition Logger &amp; Sleep Wellness</p>
+          </div>
+          <button id="ultraOpenPassportBtn" type="button" class="primary-btn">Export SOS Health Passport</button>
+        </header>
+
+        <div class="metrics-strip">
+          <div class="metric-card">
+            <span>Health Score</span>
+            <strong id="ultraScoreVal">78%</strong>
+            <small id="ultraScoreBand">Good Balance</small>
+          </div>
+          <div class="metric-card">
+            <span>Daily Streak</span>
+            <strong id="ultraStreakVal">1 day</strong>
+            <small>Consistent Care</small>
+          </div>
+          <div class="metric-card">
+            <span>Today's Water</span>
+            <strong id="ultraWaterVal">0 ml</strong>
+            <small id="ultraWaterPct">0% of goal</small>
+          </div>
+          <div class="metric-card">
+            <span>Steps / Calories</span>
+            <strong id="ultraStepsVal">0</strong>
+            <small id="ultraMealsCalVal">0 kcal logged</small>
+          </div>
+        </div>
+
+        <div class="grid-two">
+          <div class="card">
+            <h3>Nutrition &amp; Meal Calorie Logger</h3>
+            <form id="mealForm" class="form-grid">
+              <label><span>Meal Name</span><input id="mealName" type="text" placeholder="e.g. Dal Rice + Curd" required /></label>
+              <label><span>Calories (kcal)</span><input id="mealCalories" type="number" placeholder="450" required /></label>
+              <label><span>Protein (g)</span><input id="mealProtein" type="number" placeholder="18" /></label>
+              <button type="submit" class="primary-btn">Log Meal</button>
+            </form>
+            <ul id="mealList" class="med-list"></ul>
+          </div>
+
+          <div class="card">
+            <h3>Sleep &amp; Body Recovery Log</h3>
+            <form id="sleepForm" class="form-grid">
+              <label><span>Sleep Duration (hrs)</span><input id="sleepHours" type="number" step="0.5" placeholder="7.5" required /></label>
+              <label><span>Sleep Quality (1-5)</span><input id="sleepQuality" type="number" min="1" max="5" value="4" required /></label>
+              <label><span>Notes</span><input id="sleepNotes" type="text" placeholder="Rested well" /></label>
+              <button type="submit" class="primary-btn">Log Sleep</button>
+            </form>
+            <ul id="sleepList" class="med-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Smart Clinical Hub -->
+      <section id="tab-smart" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="smartTitle">Smart Clinical AI Suite</h2>
+            <p id="smartSub" class="sub">Offline Cardiovascular/Metabolic Risk Estimator, Clinical Scribe Notes, Mental Wellness &amp; Doctor Appointments</p>
+          </div>
+        </header>
+        <div class="grid-two">
+          <div class="card">
+            <h3>Predictive Clinical Risk Check (Offline)</h3>
+            <div class="form-grid">
+              <label><span>Systolic BP (mmHg)</span><input id="riskSbp" type="number" value="120" /></label>
+              <label><span>Fasting Sugar (mg/dL)</span><input id="riskSugar" type="number" value="95" /></label>
+              <label><span>Daily Exercise (min)</span><input id="riskExercise" type="number" value="30" /></label>
+              <button id="runRiskBtn" type="button" class="primary-btn">Compute Clinical Risk</button>
+            </div>
+            <p id="riskResultText" class="calc-output"></p>
+          </div>
+
+          <div class="card">
+            <h3>Mental Health 4-7-8 Calm Timer &amp; Scribe</h3>
+            <p class="sub">Inhale 4s • Hold 7s • Exhale 8s for stress &amp; blood pressure reduction</p>
+            <div class="btn-row" style="margin: 10px 0;">
+              <button id="startBreathBtn" type="button" class="primary-btn">Start Guided Breathing</button>
+              <span id="breathGuideText" class="status-text">Ready</span>
+            </div>
+            <form id="clinicalNoteForm" class="form-grid">
+              <label><span>Clinical Note / Doctor Question</span><input id="clinicalNoteInput" type="text" placeholder="Ask doctor about morning dizziness..." required /></label>
+              <button type="submit" class="primary-btn">Save Note</button>
+            </form>
+            <ul id="clinicalNotesList" class="med-list"></ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Doctor Appointments &amp; Tele-Consult Schedule</h3>
+          <form id="apptForm" class="inline-form">
+            <input id="apptDoctor" type="text" placeholder="Doctor Name &amp; Specialty" required />
+            <input id="apptDate" type="text" placeholder="Date &amp; Time (e.g. Tomorrow 10:30 AM)" required />
+            <button type="submit" class="primary-btn">Book / Save Appointment</button>
+          </form>
+          <ul id="apptList" class="med-list"></ul>
+        </div>
+      </section>
+
+      <!-- 5. Interactive Body Map (100% Offline) -->
+      <section id="tab-bodymap" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="bodyMapTitle">Interactive Anatomical Body Map (Offline)</h2>
+            <p id="bodyMapSub" class="sub">Click any body region to view localized symptoms, home care, red flags, or send to AI Triage</p>
+          </div>
+        </header>
+        <div class="grid-two">
+          <div class="card body-svg-card">
+            <svg viewBox="0 0 240 420" class="body-svg" aria-label="Interactive Human Body Map">
+              <!-- Head -->
+              <circle class="body-zone active" data-zone="head" cx="120" cy="48" r="28" />
+              <text x="120" y="52" class="zone-label">Head</text>
+              <!-- Throat / Neck -->
+              <rect class="body-zone" data-zone="throat" x="104" y="78" width="32" height="22" rx="8" />
+              <!-- Chest / Heart & Lungs -->
+              <rect class="body-zone" data-zone="chest" x="78" y="104" width="84" height="68" rx="16" />
+              <text x="120" y="142" class="zone-label">Chest</text>
+              <!-- Abdomen / Stomach -->
+              <rect class="body-zone" data-zone="abdomen" x="82" y="176" width="76" height="68" rx="14" />
+              <text x="120" y="214" class="zone-label">Abdomen</text>
+              <!-- Left & Right Arms / Joints -->
+              <rect class="body-zone" data-zone="arms" x="42" y="108" width="30" height="122" rx="12" />
+              <rect class="body-zone" data-zone="arms" x="168" y="108" width="30" height="122" rx="12" />
+              <text x="57" y="172" class="zone-label">Arm</text>
+              <text x="183" y="172" class="zone-label">Arm</text>
+              <!-- Lower Back / Pelvis -->
+              <rect class="body-zone" data-zone="back" x="84" y="248" width="72" height="34" rx="10" />
+              <text x="120" y="269" class="zone-label">Pelvis</text>
+              <!-- Legs & Knees -->
+              <rect class="body-zone" data-zone="legs" x="82" y="286" width="32" height="114" rx="12" />
+              <rect class="body-zone" data-zone="legs" x="126" y="286" width="32" height="114" rx="12" />
+              <text x="98" y="346" class="zone-label">Leg</text>
+              <text x="142" y="346" class="zone-label">Leg</text>
+            </svg>
+          </div>
+          <div class="card">
+            <h3 id="zoneTitle">Head &amp; Neurological Region</h3>
+            <p id="zoneCommon" class="sub"></p>
+            <div class="zone-box">
+              <strong>Safe Self-Care:</strong>
+              <p id="zoneCare"></p>
+            </div>
+            <div class="zone-box danger-box">
+              <strong>Urgent Red Flags (Call 108/112):</strong>
+              <p id="zoneRedFlags"></p>
+            </div>
+            <button id="askZoneAiBtn" type="button" class="primary-btn" style="margin-top: 12px;">Ask AI About This Region</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Offline Calculators & Lab Reference -->
+      <section id="tab-labs" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="labsTitle">Offline Clinical Calculators &amp; Lab Reference</h2>
+            <p id="labsSub" class="sub">WHO &amp; Asian-Indian BMI, BMR/TDEE Calories, Ideal Weight, Hydration, Heart Zones &amp; BP MAP</p>
+          </div>
+        </header>
+        <div class="grid-two">
+          <div class="card">
+            <h3 id="bmiCalcHeading">Complete Body &amp; Metabolic Calculator</h3>
+            <div class="form-grid">
+              <label><span>Height (cm)</span><input id="calcHeightCm" type="number" value="170" min="80" max="240" /></label>
+              <label><span>Weight (kg)</span><input id="calcWeightKg" type="number" value="68" min="15" max="250" /></label>
+              <label><span>Age (yrs)</span><input id="calcAge" type="number" value="28" min="5" max="110" /></label>
+              <label><span>Gender</span>
+                <select id="calcGender">
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                </select>
+              </label>
+              <label><span>Activity Level</span>
+                <select id="calcActivity">
+                  <option value="1.2">Sedentary</option>
+                  <option value="1.375">Light (1-3d)</option>
+                  <option value="1.55" selected>Moderate (3-5d)</option>
+                  <option value="1.725">Active (6-7d)</option>
+                </select>
+              </label>
+              <label><span>Systolic / Diastolic BP</span>
+                <div class="inline-form">
+                  <input id="calcSbp" type="number" value="120" style="width:80px;" />
+                  <input id="calcDbp" type="number" value="80" style="width:80px;" />
+                </div>
+              </label>
+              <button id="runCalcBtn" type="button" class="primary-btn">Calculate All Offline</button>
+            </div>
+            <div id="bmiResultText" class="calc-output"></div>
+          </div>
+
+          <div class="card">
+            <h3 id="labRangesHeading">Standard Clinical &amp; Lab Reference Ranges</h3>
+            <ul class="ref-list">
+              <li><strong>Asian-Indian BMI:</strong> 18.5 – 22.9 kg/m² (Normal) • 23–24.9 (Overweight) • ≥25 (Obese)</li>
+              <li><strong>Fasting Blood Sugar:</strong> 70 – 99 mg/dL (Normal) • Post-meal &lt; 140 mg/dL</li>
+              <li><strong>HbA1c (3-Mo Sugar):</strong> &lt; 5.7% (Normal) • 5.7–6.4% (Prediabetes) • ≥ 6.5% (Diabetes)</li>
+              <li><strong>Blood Pressure &amp; MAP:</strong> ~120/80 mmHg • Normal MAP 70 – 100 mmHg</li>
+              <li><strong>SpO2 Oxygen:</strong> 95% – 100% (&lt;92% requires urgent oxygen evaluation)</li>
+              <li><strong>Hemoglobin (CBC):</strong> Male 13.5–17.5 • Female 12.0–15.5 g/dL • Platelets 1.5–4.5 Lakh</li>
+              <li><strong>Lipid Profile:</strong> Total Chol &lt; 200 • LDL &lt; 100 • Triglycerides &lt; 150 mg/dL</li>
+              <li><strong>Kidney &amp; Liver:</strong> Creatinine 0.6–1.3 mg/dL • SGPT/ALT 7–56 U/L • TSH 0.4–4.5 mIU/L</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Vitals, Steps & Daily Symptoms -->
+      <section id="tab-vitals" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="vitalsTitle">Vitals Tracker, Steps &amp; Daily Symptoms</h2>
+            <p id="vitalsSub" class="sub">Track Blood Pressure, Sugar, SpO2, Temperature, walking steps, and symptom severity</p>
+          </div>
+        </header>
+        <div class="card">
+          <h3>Daily Step &amp; Activity Counter</h3>
+          <div class="btn-row">
+            <p class="big-metric" style="margin:0 16px 0 0;"><span id="stepsTotal">0</span> <small>/ <span id="stepsGoal">8000</span> steps</small></p>
+            <button type="button" class="primary-btn step-add" data-steps="500">+500</button>
+            <button type="button" class="primary-btn step-add" data-steps="2000">+2,000</button>
+            <button id="stepResetBtn" type="button" class="ghost-btn">Reset</button>
+          </div>
+        </div>
+        <div class="grid-two">
+          <div class="card">
+            <h3>Log Clinical Vitals</h3>
+            <form id="vitalsForm" class="form-grid">
+              <label><span>BP (mmHg)</span><input id="vitBp" type="text" placeholder="120/80" /></label>
+              <label><span>Blood Sugar (mg/dL)</span><input id="vitSugar" type="number" placeholder="98" /></label>
+              <label><span>Heart Rate (bpm)</span><input id="vitHr" type="number" placeholder="74" /></label>
+              <label><span>SpO2 (%)</span><input id="vitSpo2" type="number" min="50" max="100" placeholder="98" /></label>
+              <label><span>Temp (°F)</span><input id="vitTemp" type="number" step="0.1" placeholder="98.6" /></label>
+              <button type="submit" class="primary-btn" id="saveVitalsBtn">Save Vitals</button>
+            </form>
+            <ul id="vitalsList" class="med-list"></ul>
+          </div>
+
+          <div class="card">
+            <h3>Daily Symptom Severity Log</h3>
+            <form id="symptomForm" class="form-grid">
+              <label><span>Symptom</span><input id="symName" type="text" placeholder="e.g. Migraine, Cough" required /></label>
+              <label><span>Severity (1-10)</span><input id="symSeverity" type="number" min="1" max="10" value="4" required /></label>
+              <label><span>Notes</span><input id="symNotes" type="text" placeholder="Triggers or relief notes" /></label>
+              <button type="submit" class="primary-btn" id="saveSymptomBtn">Add Symptom Log</button>
+            </form>
+            <ul id="symptomList" class="med-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. Water, Medicines & AI Medicine Advisor -->
       <section id="tab-wellness" class="tab-view">
         <header class="panel-header">
           <div>
-            <h2 id="wellnessTitle">Hydration &amp; Medicine Schedule</h2>
-            <p id="wellnessSub" class="sub">Local desktop health tracking saved automatically</p>
+            <h2 id="wellnessTitle">Hydration, Medicines &amp; AI Medicine Advisor</h2>
+            <p id="wellnessSub" class="sub">Track daily water intake, medication adherence, and ask AI about medicine safety</p>
           </div>
         </header>
         <div class="grid-two">
           <div class="card">
             <h3 id="waterCardTitle">Daily Water Intake</h3>
-            <p class="big-metric"><span id="waterTotal">0</span> ml <small>/ 2500 ml</small></p>
+            <p class="big-metric"><span id="waterTotal">0</span> ml <small>/ <span id="waterGoalDisplay">2500</span> ml</small></p>
+            <div class="progress-bar"><div id="waterProgressFill" class="progress-fill"></div></div>
             <div class="btn-row">
-              <button class="primary-btn water-add" data-ml="250">+250 ml</button>
-              <button class="primary-btn water-add" data-ml="500">+500 ml</button>
-              <button id="waterResetBtn" class="ghost-btn">Reset</button>
+              <button type="button" class="primary-btn water-add" data-ml="250">+250 ml</button>
+              <button type="button" class="primary-btn water-add" data-ml="500">+500 ml</button>
+              <button id="waterResetBtn" type="button" class="ghost-btn">Reset</button>
             </div>
           </div>
+
           <div class="card">
-            <h3 id="medCardTitle">Medicines</h3>
+            <h3 id="medCardTitle">Medicines &amp; Taken Adherence</h3>
             <form id="medForm" class="inline-form">
-              <input id="medName" type="text" placeholder="Medicine name & dose" required />
+              <input id="medName" type="text" placeholder="Medicine name &amp; dose" required />
               <input id="medTime" type="text" placeholder="e.g. 08:00 AM" required />
               <button id="addMedBtn" type="submit" class="primary-btn">Add</button>
             </form>
             <ul id="medList" class="med-list"></ul>
           </div>
         </div>
-      </section>
 
-      <section id="tab-emergency" class="tab-view">
-        <header class="panel-header">
-          <div>
-            <h2 id="emergencyTitle">Emergency Red-Flag Numbers</h2>
-            <p id="emergencySub" class="sub">Seek immediate medical assistance if severe symptoms appear</p>
-          </div>
-        </header>
-        <div class="card emergency-card">
-          <h3 id="emergencyCardTitle">Call Emergency Services Immediately</h3>
-          <ul>
-            <li><strong>India Ambulance:</strong> 108</li>
-            <li><strong>National Emergency:</strong> 112</li>
-            <li><strong>Tele-MANAS Mental Health Helpline:</strong> 14416</li>
-            <li><strong id="redFlagsLabel">Red Flags:</strong> <span id="redFlagsText">Crushing chest pain, severe breathing difficulty, sudden facial droop/weakness, uncontrolled bleeding, or unresponsiveness.</span></li>
-          </ul>
+        <div class="card">
+          <h3>AI Medicine &amp; Dosage Safety Advisor</h3>
+          <form id="medAdvisorForm" class="inline-form">
+            <input id="medQueryInput" type="text" placeholder="Enter tablet/syrup name (e.g. Paracetamol 500mg, Amoxicillin)..." style="flex:1;" />
+            <button type="submit" class="primary-btn">Check Medicine Info</button>
+          </form>
+          <div id="medAdvisorResult" class="reply-box" style="margin-top:10px;">Medicine safety guidance will appear here.</div>
         </div>
       </section>
 
+      <!-- 9. Family Care & PM-JAY Hospital Finder -->
+      <section id="tab-family" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2>Family Care Profiles &amp; PM-JAY Hospital Finder</h2>
+            <p class="sub">Manage elder/child health profiles and locate official Ayushman Bharat (PM-JAY) empanelled hospitals</p>
+          </div>
+          <button id="openPmjayBtn" type="button" class="primary-btn">NEAR PMJAY HOSPITAL FIND</button>
+        </header>
+        <div class="grid-two">
+          <div class="card">
+            <h3>Add Family Member</h3>
+            <form id="familyForm" class="form-grid">
+              <label><span>Full Name</span><input id="famName" type="text" required /></label>
+              <label><span>Relation</span><input id="famRelation" type="text" placeholder="Mother / Father / Child" required /></label>
+              <label><span>Age &amp; Blood Group</span><input id="famDetails" type="text" placeholder="62 yrs • B+" /></label>
+              <label><span>Conditions / Caregiver Phone</span><input id="famPhone" type="text" placeholder="BP • +91 ..." /></label>
+              <button type="submit" class="primary-btn">Save Family Member</button>
+            </form>
+          </div>
+          <div class="card">
+            <h3>Saved Family Members</h3>
+            <ul id="familyList" class="med-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10. Emergency SOS & First Aid -->
+      <section id="tab-emergency" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2 id="emergencyTitle">Emergency SOS &amp; First-Aid Guide</h2>
+            <p id="emergencySub" class="sub">Immediate emergency helpline numbers and critical life-saving protocols</p>
+          </div>
+        </header>
+        <div class="grid-two">
+          <div class="card emergency-card">
+            <h3 id="emergencyCardTitle">Call Emergency Services Immediately</h3>
+            <ul>
+              <li><strong>India Ambulance:</strong> 108</li>
+              <li><strong>National Emergency:</strong> 112</li>
+              <li><strong>Tele-MANAS Mental Health Helpline:</strong> 14416</li>
+              <li><strong>Saved Family/SOS Contact:</strong> <span id="sosContactDisplay">Not configured</span></li>
+              <li><strong id="redFlagsLabel">Red Flags:</strong> <span id="redFlagsText">Crushing chest pain, severe breathing difficulty, sudden facial droop/weakness, uncontrolled bleeding, or unresponsiveness.</span></li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>First-Aid Quick Protocols</h3>
+            <ul class="ref-list">
+              <li><strong>Stroke (FAST):</strong> Face drooping, Arm weakness, Speech slurring → Call 108/112 immediately.</li>
+              <li><strong>CPR (Unresponsive Adult):</strong> Push hard and fast at center of chest (100–120/min, ~5 cm deep).</li>
+              <li><strong>Choking:</strong> 5 firm back blows between shoulder blades, then 5 abdominal thrusts.</li>
+              <li><strong>Burns:</strong> Cool under clean running water for 20 minutes. Do not apply ice, butter, or toothpaste.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 11. History & Printable Health Passport -->
+      <section id="tab-history" class="tab-view">
+        <header class="panel-header">
+          <div>
+            <h2>Consultation History &amp; Health Passport</h2>
+            <p class="sub">Review past records or export printable HTML / TXT Emergency Health Passport</p>
+          </div>
+          <div class="btn-row">
+            <button id="exportPassportHtmlBtn" type="button" class="primary-btn">Export Passport (.html)</button>
+            <button id="exportSummaryBtn" type="button" class="ghost-btn">Export Summary (.txt)</button>
+          </div>
+        </header>
+        <div class="card">
+          <h3>Recent Triage Consultations</h3>
+          <ul id="historyChatList" class="med-list"></ul>
+        </div>
+      </section>
+
+      <!-- 12. Profile, QR Medical ID & Settings -->
       <section id="tab-profile" class="tab-view">
         <header class="panel-header">
           <div>
-            <h2 id="profileTitle">Health Profile &amp; AI Configuration</h2>
-            <p id="profileSub" class="sub">Stored locally on your Windows PC</p>
+            <h2 id="profileTitle">Health Profile, Medical QR ID &amp; Settings</h2>
+            <p id="profileSub" class="sub">Stored locally on your Windows PC • Configure Gemini Cloud AI Key (optional — Offline Clinical Engine always ready)</p>
           </div>
         </header>
-        <form id="profileForm" class="card form-grid">
-          <label><span id="lblFullName">Full Name</span> <input id="profName" type="text" /></label>
-          <label><span id="lblAge">Age</span> <input id="profAge" type="number" min="1" max="120" /></label>
-          <label><span id="lblBlood">Blood Group</span> <input id="profBlood" type="text" placeholder="O+, A+, B+..." /></label>
-          <label><span id="lblAllergies">Known Allergies</span> <input id="profAllergies" type="text" /></label>
-          <label><span id="lblConditions">Chronic Conditions</span> <input id="profConditions" type="text" /></label>
-          <label><span id="lblApiKey">Gemini API Key (Desktop AI Replies)</span> <input id="apiKeyInput" type="password" placeholder="Optional unless GEMINI_API_KEY env is set" /></label>
-          <button id="saveProfileBtn" type="submit" class="primary-btn">Save Profile</button>
-          <span id="profileSavedStatus" class="status-text"></span>
-        </form>
+        <div class="grid-two">
+          <form id="profileForm" class="card form-grid">
+            <label><span>Full Name</span><input id="profName" type="text" /></label>
+            <label><span>Age</span><input id="profAge" type="number" min="1" max="120" /></label>
+            <label><span>Gender</span>
+              <select id="profGender">
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </label>
+            <label><span>Blood Group</span><input id="profBlood" type="text" placeholder="O+, A+, B+..." /></label>
+            <label><span>Height (cm)</span><input id="profHeight" type="number" /></label>
+            <label><span>Weight (kg)</span><input id="profWeight" type="number" /></label>
+            <label><span>Known Allergies</span><input id="profAllergies" type="text" /></label>
+            <label><span>Chronic Conditions</span><input id="profConditions" type="text" /></label>
+            <label><span>Emergency Contact</span><input id="profEmergencyContact" type="text" placeholder="+91 ..." /></label>
+            <label><span>PM-JAY ID</span><input id="profPmjay" type="text" placeholder="e.g. AB12CD34" /></label>
+            <label><span>ABHA Health ID</span><input id="profAbha" type="text" placeholder="14 digits" /></label>
+            <label><span>Gemini API Key (Optional)</span><input id="apiKeyInput" type="password" placeholder="Optional for Cloud Multimodal AI" /></label>
+            <button id="saveProfileBtn" type="submit" class="primary-btn">Save Profile</button>
+            <span id="profileSavedStatus" class="status-text"></span>
+          </form>
+
+          <div class="card">
+            <h3>Emergency Medical ID Card</h3>
+            <div id="medicalIdCard" class="medical-id-box">
+              <div class="id-header">HEALTH CARE AI • EMERGENCY MEDICAL ID</div>
+              <div id="idCardBody">Save your profile to populate your Medical ID card.</div>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
   </div>

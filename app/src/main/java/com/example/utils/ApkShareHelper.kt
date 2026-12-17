@@ -11,6 +11,10 @@ import java.io.File
 
 object ApkShareHelper {
 
+    fun releaseApkFileName(): String = "Health_Care_AI_v${com.example.BuildConfig.VERSION_CODE}.apk"
+    fun releaseAabFileName(): String = "Health_Care_AI_v${com.example.BuildConfig.VERSION_CODE}.aab"
+    fun releaseExeFileName(): String = "Health_Care_AI_v${com.example.BuildConfig.VERSION_CODE}.exe"
+
     fun resolveSourceApkFile(context: Context): File? {
         val appInfo = context.applicationInfo ?: return null
         val path = appInfo.publicSourceDir ?: appInfo.sourceDir ?: return null
@@ -33,8 +37,7 @@ object ApkShareHelper {
             try {
                 val sourceFile = resolveSourceApkFile(context)
                     ?: return@withContext Result.failure<Uri>(IllegalStateException("Source APK not accessible"))
-                val versionName = com.example.BuildConfig.VERSION_NAME
-                val apkFileName = "HealthCareAI_v${versionName}.apk"
+                val apkFileName = releaseApkFileName()
                 val oldUnversioned = File(context.cacheDir, "HealthCareAI.apk")
                 if (oldUnversioned.exists()) oldUnversioned.delete()
                 val cachedApk = File(context.cacheDir, apkFileName)
@@ -61,7 +64,7 @@ object ApkShareHelper {
 
         result.onSuccess { uri ->
             try {
-                val apkFileName = "HealthCareAI_v${com.example.BuildConfig.VERSION_NAME}.apk"
+                val apkFileName = releaseApkFileName()
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/vnd.android.package-archive"
                     putExtra(Intent.EXTRA_STREAM, uri)
@@ -107,8 +110,7 @@ object ApkShareHelper {
     }
 
     suspend fun saveInstalledApkToDownloads(context: Context, language: String) {
-        val versionName = com.example.BuildConfig.VERSION_NAME
-        val apkFileName = "HealthCareAI_v${versionName}.apk"
+        val apkFileName = releaseApkFileName()
         val result = withContext(Dispatchers.IO) {
             var pendingUri: Uri? = null
             try {

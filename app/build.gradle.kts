@@ -16,8 +16,8 @@ android {
     applicationId = "com.modelschoolsayla.healthcareai"
     minSdk = 24
     targetSdk = 36
-    versionCode = 21
-    versionName = "21.0"
+    versionCode = 24
+    versionName = "24.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -63,6 +63,11 @@ android {
   packaging {
     jniLibs {
       useLegacyPackaging = false
+    }
+  }
+  bundle {
+    language {
+      enableSplit = false
     }
   }
   lint {

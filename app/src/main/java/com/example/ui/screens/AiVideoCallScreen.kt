@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Button
@@ -798,7 +799,27 @@ fun AiVideoCallScreen(
                 }
             }
 
-            // Hands-Free Loop + Show Symptom on Camera quick pills
+            // Hands-Free Loop + Show Symptom on Camera + Retry Turn quick pills
+            val retryableVideoTurn by viewModel.retryableVideoTurn.collectAsState()
+            if (retryableVideoTurn != null && !isAiResponding) {
+                Button(
+                    onClick = { viewModel.retryLastVideoCallTurn() },
+                    colors = ButtonDefaults.buttonColors(containerColor = SafeMint, contentColor = Color(0xFF0A1422)),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .height(48.dp)
+                        .testTag("video_call_retry_btn")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = tr("Retry Last AI Response", "છેલ્લો જવાબ ફરી મેળવો (Retry)", "अंतिम AI उत्तर पुनः प्रयास करें"),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

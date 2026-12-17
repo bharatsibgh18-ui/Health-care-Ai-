@@ -19,3 +19,10 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Firebase App Check (Play Integrity / reCAPTCHA / Debug) & Firebase AI Logic
+-keep class com.google.firebase.appcheck.** { *; }
+-dontwarn com.google.firebase.appcheck.playintegrity.**
+-keep class com.google.firebase.ai.** { *; }
+-keepattributes Signature,InnerClasses,EnclosingMethod
+

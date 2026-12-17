@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,6 +66,8 @@ import androidx.compose.material3.Button
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import com.example.utils.ApkShareHelper
+import com.example.utils.AppUpgradeDownloadHelper
+import com.example.utils.ReleasePackageFormat
 import kotlinx.coroutines.launch
 import com.example.ui.theme.EmergencyRed
 import com.example.ui.theme.PrimaryTeal
@@ -80,6 +83,7 @@ fun AppInfoScreen(
 ) {
     val themeMode by viewModel.themeMode.collectAsState()
     val selectedLanguage by viewModel.selectedLanguage.collectAsState()
+    val devAppConfig by viewModel.devAppConfig.collectAsState()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     Scaffold(
@@ -506,13 +510,14 @@ fun AppInfoScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val ver = com.example.BuildConfig.VERSION_NAME
-                    val versionedApk = "HealthCareAI_v${ver}.apk"
-                    val versionedAab = "HealthCareAI_v${ver}.aab"
+                    val versionedApk = ApkShareHelper.releaseApkFileName()
+                    val versionedAab = ApkShareHelper.releaseAabFileName()
+                    val versionedExe = ApkShareHelper.releaseExeFileName()
                     Text(
                         text = tr(
-                            "📤 $versionedApk & $versionedAab",
-                            "📤 $versionedApk અને $versionedAab વિગતો",
-                            "📤 $versionedApk और $versionedAab विवरण"
+                            "📤 $versionedApk, .aab & .exe",
+                            "📤 $versionedApk, .aab અને .exe",
+                            "📤 $versionedApk, .aab और .exe"
                         ),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
@@ -520,18 +525,18 @@ fun AppInfoScreen(
                     )
                     Text(
                         text = tr(
-                            "Package: ${com.example.BuildConfig.APPLICATION_ID}\nVersion: $ver (Code ${com.example.BuildConfig.VERSION_CODE})${apkSizeLabel?.let { " • APK Size: $it" } ?: ""}\nFiles: $versionedApk & $versionedAab Ready.",
-                            "પેકેજ: ${com.example.BuildConfig.APPLICATION_ID}\nવર્ઝન: $ver (કોડ ${com.example.BuildConfig.VERSION_CODE})${apkSizeLabel?.let { " • APK સાઇઝ: $it" } ?: ""}\nફાઇલો: $versionedApk અને $versionedAab તૈયાર છે.",
-                            "पैकेज: ${com.example.BuildConfig.APPLICATION_ID}\nवर्ज़न: $ver (कोड ${com.example.BuildConfig.VERSION_CODE})${apkSizeLabel?.let { " • APK साइज: $it" } ?: ""}\nफ़ाइलें: $versionedApk व $versionedAab तैयार हैं।"
+                            "Package: ${com.example.BuildConfig.APPLICATION_ID}\nVersion: $ver (Code ${com.example.BuildConfig.VERSION_CODE})${apkSizeLabel?.let { " • APK Size: $it" } ?: ""}\nFiles: $versionedApk, $versionedAab, $versionedExe",
+                            "પેકેજ: ${com.example.BuildConfig.APPLICATION_ID}\nવર્ઝન: $ver (કોડ ${com.example.BuildConfig.VERSION_CODE})${apkSizeLabel?.let { " • APK સાઇઝ: $it" } ?: ""}\nફાઇલો: $versionedApk, $versionedAab, $versionedExe",
+                            "पैकेज: ${com.example.BuildConfig.APPLICATION_ID}\nवर्ज़न: $ver (कोड ${com.example.BuildConfig.VERSION_CODE})${apkSizeLabel?.let { " • APK साइज: $it" } ?: ""}\nफ़ाइलें: $versionedApk, $versionedAab, $versionedExe"
                         ),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = tr(
-                            "Share the Health Care AI app (.apk) directly with family and friends via WhatsApp, Bluetooth, or other sharing apps.",
-                            "આ Health Care AI એપ્લિકેશન (.apk) તમારા પરિવાર કે મિત્રોને WhatsApp અથવા અન્ય શેરિંગ એપ દ્વારા સરળતાથી મોકલો.",
-                            "इस Health Care AI ऐप (.apk) को परिवार और मित्रों के साथ WhatsApp या अन्य शेयरिंग ऐप्स के माध्यम से साझा करें।"
+                            "Download or share the complete Health Care AI release builds for Android (.apk / .aab) or Windows Desktop (.exe).",
+                            "Android (.apk / .aab) અથવા Windows Desktop (.exe) માટે Health Care AI ના સંપૂર્ણ બિલ્ડ્સ ડાઉનલોડ કે શેર કરો.",
+                            "Android (.apk / .aab) या Windows Desktop (.exe) के लिए Health Care AI के पूर्ण बिल्ड डाउनलोड या शेयर करें।"
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -542,7 +547,10 @@ fun AppInfoScreen(
                                 ApkShareHelper.shareInstalledApk(context, selectedLanguage)
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().testTag("app_info_share_apk_button")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("app_info_share_apk_button")
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -556,21 +564,68 @@ fun AppInfoScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            coroutineScope.launch {
-                                ApkShareHelper.saveInstalledApkToDownloads(context, selectedLanguage)
-                            }
+                            AppUpgradeDownloadHelper.downloadReleasePackage(
+                                context = context,
+                                format = ReleasePackageFormat.APK,
+                                fallbackUpgradeUrl = devAppConfig.upgradeDownloadUrl,
+                                language = selectedLanguage
+                            )
                         },
-                        modifier = Modifier.fillMaxWidth().testTag("app_info_save_apk_button")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("app_info_save_apk_button")
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             tr(
-                                "Save $versionedApk to Downloads",
-                                "$versionedApk ડાઉનલોડ્સમાં સેવ કરો",
-                                "$versionedApk डाउनलोड में सेव करें"
+                                "Download $versionedApk",
+                                "$versionedApk ડાઉનલોડ કરો",
+                                "$versionedApk डाउनलोड करें"
                             )
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                AppUpgradeDownloadHelper.downloadReleasePackage(
+                                    context = context,
+                                    format = ReleasePackageFormat.AAB,
+                                    fallbackUpgradeUrl = devAppConfig.upgradeDownloadUrl,
+                                    language = selectedLanguage
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("app_info_download_aab_button")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Download .aab", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                AppUpgradeDownloadHelper.downloadReleasePackage(
+                                    context = context,
+                                    format = ReleasePackageFormat.EXE,
+                                    fallbackUpgradeUrl = devAppConfig.upgradeDownloadUrl,
+                                    language = selectedLanguage
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("app_info_download_exe_button")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Download .exe", maxLines = 1)
+                        }
                     }
                 }
             }

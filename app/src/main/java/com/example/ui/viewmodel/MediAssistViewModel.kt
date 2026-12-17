@@ -56,7 +56,8 @@ enum class AppScreen {
     DEVELOPER_CONSOLE,
     AI_MEDICINE_ADVISOR,
     AUTH_LOGIN,
-    ULTRA_HEALTH_HUB
+    ULTRA_HEALTH_HUB,
+    OFFLINE_CALCULATORS
 }
 
 enum class UltraHealthTab {
@@ -90,6 +91,15 @@ data class SymptomDetails(
     val associatedSymptoms: String = ""
 )
 
+data class PendingRetryQuery(
+    val userPrompt: String,
+    val formattedMessage: String,
+    val symptomDetails: SymptomDetails? = null,
+    val imageBase64: String? = null,
+    val imageMimeType: String? = null,
+    val errorMessageId: Long? = null
+)
+
 class MediAssistViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: TriageRepository
@@ -102,8 +112,8 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
     private val _autoSpeakEnabled = MutableStateFlow(true)
     val autoSpeakEnabled: StateFlow<Boolean> = _autoSpeakEnabled.asStateFlow()
 
-    private val _retryableQuery = MutableStateFlow<Pair<String, SymptomDetails?>?>(null)
-    val retryableQuery: StateFlow<Pair<String, SymptomDetails?>?> = _retryableQuery.asStateFlow()
+    private val _retryableQuery = MutableStateFlow<PendingRetryQuery?>(null)
+    val retryableQuery: StateFlow<PendingRetryQuery?> = _retryableQuery.asStateFlow()
 
     private val _retryableErrorIsNetwork = MutableStateFlow(true)
     val retryableErrorIsNetwork: StateFlow<Boolean> = _retryableErrorIsNetwork.asStateFlow()
@@ -618,6 +628,17 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
     private val _showSymptomContextSheet = MutableStateFlow(false)
     val showSymptomContextSheet: StateFlow<Boolean> = _showSymptomContextSheet.asStateFlow()
 
+    private val _showAppMenuSheet = MutableStateFlow(false)
+    val showAppMenuSheet: StateFlow<Boolean> = _showAppMenuSheet.asStateFlow()
+
+    fun openAppMenu() {
+        _showAppMenuSheet.value = true
+    }
+
+    fun dismissAppMenu() {
+        _showAppMenuSheet.value = false
+    }
+
     private val languagePrefs by lazy {
         getApplication<Application>().getSharedPreferences("app_language_prefs", Context.MODE_PRIVATE)
     }
@@ -674,6 +695,17 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _ocrErrorMessage = MutableStateFlow<String?>(null)
     val ocrErrorMessage: StateFlow<String?> = _ocrErrorMessage.asStateFlow()
+
+    private data class PendingOcrExplain(
+        val extractedText: String,
+        val reportType: String,
+        val title: String,
+        val imageUri: String?,
+        val isPdf: Boolean
+    )
+    private val _pendingOcrExplain = MutableStateFlow<PendingOcrExplain?>(null)
+    private val _canRetryOcrExplain = MutableStateFlow(false)
+    val canRetryOcrExplain: StateFlow<Boolean> = _canRetryOcrExplain.asStateFlow()
 
     // Step Counter & Fitness Tracking State
     val todayDateString: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -804,16 +836,6 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
             _ocrExtractedText.value = text
 
             val effectiveType = if (isPdf && reportType.isBlank()) "Lab & Blood Report (PDF)" else reportType
-            val explainResult = repository.explainMedicalReportOrPrescription(
-                extractedText = text,
-                reportType = effectiveType,
-                language = _selectedLanguage.value
-            )
-
-            val explanation = explainResult.getOrNull() ?: ""
-            _ocrAiExplanation.value = explanation
-            _isOcrScanning.value = false
-
             val savedTitle = when {
                 !fileName.isNullOrBlank() && effectiveType.isNotBlank() -> "$effectiveType • $fileName"
                 !fileName.isNullOrBlank() -> fileName
@@ -821,16 +843,76 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                 else -> "Scanned Medical Report"
             }
 
-            // Automatically persist to Room Database
-            repository.saveScannedReport(
-                com.example.data.local.ScannedReportEntity(
-                    title = savedTitle,
-                    extractedText = text,
-                    aiExplanation = explanation,
-                    imageUri = _ocrSelectedImageUri.value,
-                    reportType = if (isPdf) "Lab Report (PDF)" else effectiveType
-                )
+            val explainResult = repository.explainMedicalReportOrPrescription(
+                extractedText = text,
+                reportType = effectiveType,
+                language = _selectedLanguage.value
             )
+
+            explainResult.onSuccess { explanation ->
+                _pendingOcrExplain.value = null
+                _canRetryOcrExplain.value = false
+                _ocrErrorMessage.value = null
+                _ocrAiExplanation.value = explanation
+                _isOcrScanning.value = false
+                repository.saveScannedReport(
+                    com.example.data.local.ScannedReportEntity(
+                        title = savedTitle,
+                        extractedText = text,
+                        aiExplanation = explanation,
+                        imageUri = _ocrSelectedImageUri.value,
+                        reportType = if (isPdf) "Lab Report (PDF)" else effectiveType
+                    )
+                )
+            }.onFailure { err ->
+                val (_, friendlyErr) = buildFriendlyAiFailureText(_selectedLanguage.value, err)
+                _ocrAiExplanation.value = null
+                _ocrErrorMessage.value = friendlyErr
+                _pendingOcrExplain.value = PendingOcrExplain(
+                    extractedText = text,
+                    reportType = effectiveType,
+                    title = savedTitle,
+                    imageUri = _ocrSelectedImageUri.value,
+                    isPdf = isPdf
+                )
+                _canRetryOcrExplain.value = true
+                _isOcrScanning.value = false
+            }
+        }
+    }
+
+    fun retryLastOcrExplain() {
+        val pending = _pendingOcrExplain.value ?: return
+        if (_isOcrScanning.value) return
+        _isOcrScanning.value = true
+        _ocrErrorMessage.value = null
+        viewModelScope.launch {
+            val explainResult = repository.explainMedicalReportOrPrescription(
+                extractedText = pending.extractedText,
+                reportType = pending.reportType,
+                language = _selectedLanguage.value
+            )
+            explainResult.onSuccess { explanation ->
+                _pendingOcrExplain.value = null
+                _canRetryOcrExplain.value = false
+                _ocrErrorMessage.value = null
+                _ocrAiExplanation.value = explanation
+                _isOcrScanning.value = false
+                repository.saveScannedReport(
+                    com.example.data.local.ScannedReportEntity(
+                        title = pending.title,
+                        extractedText = pending.extractedText,
+                        aiExplanation = explanation,
+                        imageUri = pending.imageUri,
+                        reportType = if (pending.isPdf) "Lab Report (PDF)" else pending.reportType
+                    )
+                )
+            }.onFailure { err ->
+                val (_, friendlyErr) = buildFriendlyAiFailureText(_selectedLanguage.value, err)
+                _ocrErrorMessage.value = friendlyErr
+                _canRetryOcrExplain.value = true
+                _isOcrScanning.value = false
+            }
         }
     }
 
@@ -863,7 +945,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
 
             val extractedText = ocrResult.getOrNull() ?: ""
 
-            // Persist to Scanned Reports vault as well
+            // Persist to Scanned Reports vault as well when AI explanation succeeds
             val explainResult = repository.explainMedicalReportOrPrescription(
                 extractedText = extractedText,
                 reportType = "Lab & Blood Report (PDF)",
@@ -900,6 +982,8 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         _ocrAiExplanation.value = null
         _ocrSelectedImageUri.value = null
         _ocrErrorMessage.value = null
+        _pendingOcrExplain.value = null
+        _canRetryOcrExplain.value = false
         _isOcrScanning.value = false
     }
 
@@ -968,32 +1052,36 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         _emergencyAlertTriggered.value = true
     }
 
-    private fun buildFriendlyAiFailureText(lang: String, err: Throwable): Pair<Boolean, String> {
-        val isNetworkError = com.example.data.firebase.FirebaseAiEngine.isActualNetworkFailure(err)
+    internal fun buildFriendlyAiFailureText(lang: String, err: Throwable): Pair<Boolean, String> {
         val isAppCheckError = com.example.data.firebase.FirebaseAiEngine.isAppCheckFailure(err)
-        val rawDetail = com.example.data.firebase.FirebaseAiEngine.formatReadableError(err)
-            .takeIf { it.isNotBlank() }
-            ?.take(160)
-        val detailSuffix = if (rawDetail != null) "\n($rawDetail)" else ""
+        val hasDeviceInternet = com.example.data.firebase.FirebaseAiEngine.hasInternetCapability(getApplication())
+        val isNetworkError = !isAppCheckError &&
+            (!hasDeviceInternet || com.example.data.firebase.FirebaseAiEngine.isActualNetworkFailure(err))
 
         val message = when {
             isAppCheckError -> trLang(
                 lang,
-                "⏳ App security verification (Firebase App Check) was rejected for this build. Please ensure Google Play Services is active or update the app, then tap 'Retry'.$detailSuffix",
-                "⏳ આ બિલ્ડ માટે સુરક્ષા ચકાસણી (Firebase App Check) અસ્વીકાર થઈ છે. કૃપા કરીને Google Play Services તપાસો અથવા એપ અપડેટ કરી 'Retry' દબાવો.$detailSuffix",
-                "⏳ इस बिल्ड के लिए सुरक्षा सत्यापन (Firebase App Check) अस्वीकार हुआ है। कृपया Google Play Services जांचें या ऐप अपडेट करके 'Retry' दबाएं।$detailSuffix"
+                "⏳ Security verification could not complete on this build. Tap 'Retry' below.",
+                "⏳ આ ડિવાઇસ અથવા બિલ્ડ પર સુરક્ષા ચકાસણી પૂરી થઈ શકી નથી. કૃપા કરીને નીચે 'ફરી પ્રયાસ કરો' દબાવો.",
+                "⏳ इस डिवाइस या बिल्ड पर सुरक्षा सत्यापन पूरा नहीं हो सका। कृपया नीचे 'पुनः प्रयास करें' दबाएं।"
+            )
+            !hasDeviceInternet -> trLang(
+                lang,
+                "⏳ No internet connection detected. Turn on Wi-Fi or mobile data and tap 'Retry' below.",
+                "⏳ ઇન્ટરનેટ કનેક્શન બંધ લાગે છે. Wi-Fi અથવા મોબાઇલ ડેટા ચાલુ કરી નીચે 'ફરી પ્રયાસ કરો' દબાવો.",
+                "⏳ आपका डिवाइस अभी ऑफ़लाइन है। Wi-Fi या मोबाइल डेटा चालू करके नीचे 'पुनः प्रयास करें' दबाएं।"
             )
             isNetworkError -> trLang(
                 lang,
-                "⏳ Connection timed out or network was interrupted while contacting Health Care AI. Please check your connection and tap 'Retry' below.$detailSuffix",
-                "⏳ Health Care AI સાથે સંપર્ક દરમિયાન ઇન્ટરનેટ ધીમું પડ્યું અથવા સમય સમાપ્ત થયો. કૃપા કરીને નેટવર્ક ચકાસી નીચે 'ફરી પ્રયાસ કરો (Retry)' દબાવો.$detailSuffix",
-                "⏳ Health Care AI से संपर्क करते समय नेटवर्क बाधित हुआ या समय समाप्त हो गया। कृपया कनेक्शन जांचकर नीचे 'पुनः प्रयास करें (Retry)' दबाएं।$detailSuffix"
+                "⏳ Connection timed out while reaching Health Care AI. Tap 'Retry' below to try again.",
+                "⏳ Health Care AI સાથે જોડાણમાં વિલંબ થયો. કૃપા કરીને નીચે 'ફરી પ્રયાસ કરો' દબાવો.",
+                "⏳ Health Care AI से जुड़ने में अस्थायी देरी हुई। कृपया नीचे 'पुनः प्रयास करें' दबाएं।"
             )
             else -> trLang(
                 lang,
-                "⏳ Health Care AI encountered a service error while generating a reply. Tap 'Retry' below to try again.$detailSuffix",
-                "⏳ જવાબ બનાવતી વખતે Health Care AI સેવામાં તકનીકી ભૂલ આવી. ફરી પ્રયાસ કરવા માટે નીચે 'Retry' દબાવો.$detailSuffix",
-                "⏳ उत्तर बनाते समय Health Care AI सेवा में तकनीकी त्रुटि आई। पुनः प्रयास करने के लिए नीचे 'Retry' दबाएं।$detailSuffix"
+                "⏳ Could not complete the AI reply right now. Please tap 'Retry' below.",
+                "⏳ AI જવાબ તૈયાર કરવામાં અડચણ આવી છે. કૃપા કરીને નીચે 'ફરી પ્રયાસ કરો' દબાવો.",
+                "⏳ AI उत्तर तैयार करने में तकनीकी समस्या आई। कृपया नीचे 'पुनः प्रयास करें' दबाएं।"
             )
         }
         return isNetworkError to message
@@ -1003,6 +1091,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         overrideText: String? = null,
         symptomDetails: SymptomDetails? = null
     ) {
+        if (_isLoading.value) return
         try {
             val messageText = (overrideText ?: _inputText.value).trim()
             val currentImageUri = _selectedImageUri.value
@@ -1033,125 +1122,19 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                 userPrompt
             }
 
-            val isEmergency = runCatching { repository.isEmergencyText(userPrompt) }.getOrDefault(false)
-            if (isEmergency) {
-                _emergencyAlertTriggered.value = true
-            }
-
-            val userMessageEntity = ChatMessageEntity(
-                sender = "USER",
-                text = formattedMessage,
-                isEmergencyAlert = isEmergency,
-                imageUri = currentImageUri,
-                imageMimeType = if (currentImageUri != null) currentImageMime else null
-            )
-
             _inputText.value = ""
             clearSelectedImage()
-            _retryableQuery.value = null
-            _streamingResponseText.value = ""
-            _isLoading.value = true
 
-            viewModelScope.launch {
-                try {
-                    val historyBeforeCurrent = runCatching { messages.value }.getOrDefault(emptyList())
-                    runCatching { repository.saveMessage(userMessageEntity) }
-
-                    val currentProf = runCatching { userProfile.value }.getOrNull()
-
-                    val result = repository.sendTriageQuery(
-                        userMessage = formattedMessage,
-                        recentHistory = historyBeforeCurrent,
-                        userProfile = currentProf,
-                        imageBase64 = currentImageBase64,
-                        imageMimeType = currentImageMime,
-                        selectedLanguage = _selectedLanguage.value,
-                        onStreamingChunk = { partialText ->
-                            _streamingResponseText.value = partialText
-                        }
-                    )
-
-                    _streamingResponseText.value = ""
-
-                    result.onSuccess { responseText ->
-                        _retryableQuery.value = null
-                        val responseIsEmergency = isEmergency || runCatching { repository.isEmergencyResponse(responseText) }.getOrDefault(false)
-                        if (responseIsEmergency) {
-                            _emergencyAlertTriggered.value = true
-                        }
-
-                        val aiMessageEntity = ChatMessageEntity(
-                            sender = "AI",
-                            text = responseText,
-                            isEmergencyAlert = responseIsEmergency
-                        )
-                        val savedMessageId = runCatching { repository.saveMessage(aiMessageEntity) }.getOrDefault(0L)
-
-                        if (_autoSpeakEnabled.value) {
-                            runCatching { explainRemedyAloud(aiMessageEntity.copy(id = savedMessageId)) }
-                        }
-
-                        // Save or update as a triage session entry in Room
-                        runCatching {
-                            val specialist = extractSpecialist(responseText)
-                            val newSession = TriageSessionEntity(
-                                primarySymptom = messageText.take(100),
-                                severity = symptomDetails?.severity ?: 5,
-                                duration = symptomDetails?.duration ?: "Recent",
-                                emergencyFlagged = responseIsEmergency,
-                                recommendedSpecialist = specialist,
-                                summary = responseText.take(200) + "..."
-                            )
-                            repository.saveSession(newSession)
-                        }
-
-                        // Also persist symptom into Room database for long-term health tracking
-                        runCatching {
-                            val symptomLog = SymptomLogEntity(
-                                symptomTitle = messageText.take(80),
-                                severity = symptomDetails?.severity ?: 5,
-                                bodyLocation = symptomDetails?.location ?: "General",
-                                duration = symptomDetails?.duration ?: "Recent",
-                                notesOrTriggers = symptomDetails?.associatedSymptoms ?: "",
-                                status = "Ongoing"
-                            )
-                            repository.saveSymptomLog(symptomLog)
-                        }
-                    }.onFailure { err ->
-                        android.util.Log.e("MediAssistVM", "AI triage query failed", err)
-                        com.example.utils.DevLogger.e("MediAssistAI", "Query failed: ${err.localizedMessage ?: err.message}")
-                        val (isNetErr, friendlyText) = buildFriendlyAiFailureText(_selectedLanguage.value, err)
-                        _retryableErrorIsNetwork.value = isNetErr
-                        _retryableQuery.value = formattedMessage to symptomDetails
-                        val errorMessage = ChatMessageEntity(
-                            sender = "AI",
-                            text = friendlyText,
-                            isEmergencyAlert = false
-                        )
-                        runCatching { repository.saveMessage(errorMessage) }
-                    }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
-                    android.util.Log.e("MediAssistVM", "Unexpected failure while submitting message", t)
-                    com.example.utils.DevLogger.e("MediAssistAI", "Unhandled submit Throwable: ${t.message}")
-                    val (isNetErr, friendlyText) = buildFriendlyAiFailureText(_selectedLanguage.value, t)
-                    _retryableErrorIsNetwork.value = isNetErr
-                    _retryableQuery.value = formattedMessage to symptomDetails
-                    runCatching {
-                        repository.saveMessage(
-                            ChatMessageEntity(
-                                sender = "AI",
-                                text = friendlyText,
-                                isEmergencyAlert = false
-                            )
-                        )
-                    }
-                } finally {
-                    _streamingResponseText.value = ""
-                    _isLoading.value = false
-                }
-            }
+            dispatchChatQuery(
+                rawSummaryText = userPrompt,
+                formattedMessage = formattedMessage,
+                symptomDetails = symptomDetails,
+                imageUri = currentImageUri,
+                imageBase64 = currentImageBase64,
+                imageMimeType = currentImageMime,
+                isRetry = false,
+                previousErrorMessageId = null
+            )
         } catch (t: Throwable) {
             android.util.Log.e("MediAssistVM", "Error preparing chat message submission", t)
             com.example.utils.DevLogger.e("MediAssistAI", "Submit preparation failed: ${t.message}")
@@ -1160,11 +1143,180 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun dispatchChatQuery(
+        rawSummaryText: String,
+        formattedMessage: String,
+        symptomDetails: SymptomDetails?,
+        imageUri: String?,
+        imageBase64: String?,
+        imageMimeType: String,
+        isRetry: Boolean,
+        previousErrorMessageId: Long?
+    ) {
+        val isEmergency = runCatching { repository.isEmergencyText(rawSummaryText) }.getOrDefault(false)
+        if (isEmergency) {
+            _emergencyAlertTriggered.value = true
+        }
+
+        _retryableQuery.value = null
+        _streamingResponseText.value = ""
+        _isLoading.value = true
+
+        viewModelScope.launch {
+            try {
+                if (isRetry) {
+                    previousErrorMessageId?.let { errId ->
+                        runCatching { repository.deleteMessageById(errId) }
+                    }
+                    // Also remove any trailing interrupted error bubble if present
+                    messages.value.lastOrNull()
+                        ?.takeIf { it.sender == "AI" && it.text.startsWith("⏳") }
+                        ?.let { runCatching { repository.deleteMessageById(it.id) } }
+                }
+
+                val currentMsgs = runCatching { messages.value }.getOrDefault(emptyList())
+                val historyBeforeCurrent = currentMsgs.filterNot { it.sender == "AI" && it.text.startsWith("⏳") }
+
+                val alreadyHasTrailingUserTurn = isRetry &&
+                    historyBeforeCurrent.lastOrNull()?.let {
+                        it.sender == "USER" && it.text.trim() == formattedMessage.trim()
+                    } == true
+
+                if (!alreadyHasTrailingUserTurn) {
+                    val userMessageEntity = ChatMessageEntity(
+                        sender = "USER",
+                        text = formattedMessage,
+                        isEmergencyAlert = isEmergency,
+                        imageUri = imageUri,
+                        imageMimeType = if (imageUri != null) imageMimeType else null
+                    )
+                    runCatching { repository.saveMessage(userMessageEntity) }
+                }
+
+                val currentProf = runCatching { userProfile.value }.getOrNull()
+
+                val result = repository.sendTriageQuery(
+                    userMessage = formattedMessage,
+                    recentHistory = historyBeforeCurrent,
+                    userProfile = currentProf,
+                    imageBase64 = imageBase64,
+                    imageMimeType = imageMimeType,
+                    selectedLanguage = _selectedLanguage.value,
+                    onStreamingChunk = { partialText ->
+                        _streamingResponseText.value = partialText
+                    }
+                )
+
+                _streamingResponseText.value = ""
+
+                result.onSuccess { responseText ->
+                    _retryableQuery.value = null
+                    val responseIsEmergency = isEmergency || runCatching { repository.isEmergencyResponse(responseText) }.getOrDefault(false)
+                    if (responseIsEmergency) {
+                        _emergencyAlertTriggered.value = true
+                    }
+
+                    val aiMessageEntity = ChatMessageEntity(
+                        sender = "AI",
+                        text = responseText,
+                        isEmergencyAlert = responseIsEmergency
+                    )
+                    val savedMessageId = runCatching { repository.saveMessage(aiMessageEntity) }.getOrDefault(0L)
+
+                    if (_autoSpeakEnabled.value) {
+                        runCatching { explainRemedyAloud(aiMessageEntity.copy(id = savedMessageId)) }
+                    }
+
+                    // Save or update as a triage session entry in Room
+                    runCatching {
+                        val specialist = extractSpecialist(responseText)
+                        val newSession = TriageSessionEntity(
+                            primarySymptom = rawSummaryText.take(100),
+                            severity = symptomDetails?.severity ?: 5,
+                            duration = symptomDetails?.duration ?: "Recent",
+                            emergencyFlagged = responseIsEmergency,
+                            recommendedSpecialist = specialist,
+                            summary = responseText.take(200) + "..."
+                        )
+                        repository.saveSession(newSession)
+                    }
+
+                    // Also persist symptom into Room database for long-term health tracking
+                    runCatching {
+                        val symptomLog = SymptomLogEntity(
+                            symptomTitle = rawSummaryText.take(80),
+                            severity = symptomDetails?.severity ?: 5,
+                            bodyLocation = symptomDetails?.location ?: "General",
+                            duration = symptomDetails?.duration ?: "Recent",
+                            notesOrTriggers = symptomDetails?.associatedSymptoms ?: "",
+                            status = "Ongoing"
+                        )
+                        repository.saveSymptomLog(symptomLog)
+                    }
+                }.onFailure { err ->
+                    android.util.Log.e("MediAssistVM", "AI triage query failed", err)
+                    com.example.utils.DevLogger.e("MediAssistAI", "Query failed: ${com.example.data.firebase.FirebaseAiEngine.formatReadableError(err)}")
+                    val (isNetErr, friendlyText) = buildFriendlyAiFailureText(_selectedLanguage.value, err)
+                    _retryableErrorIsNetwork.value = isNetErr
+                    val errorMessage = ChatMessageEntity(
+                        sender = "AI",
+                        text = friendlyText,
+                        isEmergencyAlert = false
+                    )
+                    val savedErrorId = runCatching { repository.saveMessage(errorMessage) }.getOrNull()
+                    _retryableQuery.value = PendingRetryQuery(
+                        userPrompt = rawSummaryText,
+                        formattedMessage = formattedMessage,
+                        symptomDetails = symptomDetails,
+                        imageBase64 = imageBase64,
+                        imageMimeType = imageMimeType,
+                        errorMessageId = savedErrorId
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                android.util.Log.e("MediAssistVM", "Unexpected failure while submitting message", t)
+                com.example.utils.DevLogger.e("MediAssistAI", "Unhandled submit Throwable: ${t.message}")
+                val (isNetErr, friendlyText) = buildFriendlyAiFailureText(_selectedLanguage.value, t)
+                _retryableErrorIsNetwork.value = isNetErr
+                val savedErrorId = runCatching {
+                    repository.saveMessage(
+                        ChatMessageEntity(
+                            sender = "AI",
+                            text = friendlyText,
+                            isEmergencyAlert = false
+                        )
+                    )
+                }.getOrNull()
+                _retryableQuery.value = PendingRetryQuery(
+                    userPrompt = rawSummaryText,
+                    formattedMessage = formattedMessage,
+                    symptomDetails = symptomDetails,
+                    imageBase64 = imageBase64,
+                    imageMimeType = imageMimeType,
+                    errorMessageId = savedErrorId
+                )
+            } finally {
+                _streamingResponseText.value = ""
+                _isLoading.value = false
+            }
+        }
+    }
+
     fun retryLastQuery() {
         val pending = _retryableQuery.value ?: return
         if (_isLoading.value) return
-        _retryableQuery.value = null
-        sendMessage(overrideText = pending.first, symptomDetails = pending.second)
+        dispatchChatQuery(
+            rawSummaryText = pending.userPrompt,
+            formattedMessage = pending.formattedMessage,
+            symptomDetails = pending.symptomDetails,
+            imageUri = null,
+            imageBase64 = pending.imageBase64,
+            imageMimeType = pending.imageMimeType ?: "image/jpeg",
+            isRetry = true,
+            previousErrorMessageId = pending.errorMessageId
+        )
     }
 
     private fun extractSpecialist(text: String): String {
@@ -2834,6 +2986,9 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
     private val _videoCallAutoListen = MutableStateFlow(true)
     val videoCallAutoListen: StateFlow<Boolean> = _videoCallAutoListen.asStateFlow()
 
+    private val _retryableVideoTurn = MutableStateFlow<Pair<String, String?>?>(null)
+    val retryableVideoTurn: StateFlow<Pair<String, String?>?> = _retryableVideoTurn.asStateFlow()
+
     fun setVideoCallAutoListen(enabled: Boolean) {
         _videoCallAutoListen.value = enabled
     }
@@ -2858,6 +3013,13 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun retryLastVideoCallTurn() {
+        val pending = _retryableVideoTurn.value ?: return
+        if (_isVideoAiResponding.value) return
+        _retryableVideoTurn.value = null
+        sendVideoCallMessage(spokenText = pending.first, cameraFrameBase64 = pending.second)
+    }
+
     fun sendVideoCallMessage(spokenText: String, cameraFrameBase64: String? = null) {
         val cleanText = spokenText.trim()
         if ((cleanText.isBlank() && cameraFrameBase64.isNullOrBlank()) || _isVideoAiResponding.value) return
@@ -2872,12 +3034,25 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
 
-        val patientTurn = VideoCallTurn(
-            speaker = "PATIENT",
-            text = effectivePatientPrompt,
-            hadCameraSnapshot = !cameraFrameBase64.isNullOrBlank()
-        )
-        _videoCallTurns.value = _videoCallTurns.value + patientTurn
+        // Drop any prior failed AI error turn when retrying the same patient spoken question
+        val trimmedTurns = if (_videoCallTurns.value.lastOrNull()?.let { it.speaker == "AI" && it.text.startsWith("⏳") } == true) {
+            _videoCallTurns.value.dropLast(1)
+        } else {
+            _videoCallTurns.value
+        }
+        val lastTurn = trimmedTurns.lastOrNull()
+        val duplicateRetryPatient = lastTurn?.speaker == "PATIENT" && lastTurn.text == effectivePatientPrompt
+        if (!duplicateRetryPatient) {
+            val patientTurn = VideoCallTurn(
+                speaker = "PATIENT",
+                text = effectivePatientPrompt,
+                hadCameraSnapshot = !cameraFrameBase64.isNullOrBlank()
+            )
+            _videoCallTurns.value = trimmedTurns + patientTurn
+        } else {
+            _videoCallTurns.value = trimmedTurns
+        }
+        _retryableVideoTurn.value = null
         _isVideoAiResponding.value = true
 
         viewModelScope.launch {
@@ -2893,6 +3068,7 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                     language = lang
                 )
                 result.onSuccess { (reply, isEmerg) ->
+                    _retryableVideoTurn.value = null
                     if (isEmerg) {
                         _emergencyAlertTriggered.value = true
                     }
@@ -2906,22 +3082,8 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                         runCatching { speakText(reply, aiTurn.id) }
                     }
                 }.onFailure { err ->
-                    val isNet = com.example.data.firebase.FirebaseAiEngine.isActualNetworkFailure(err)
-                    val errMsg = if (isNet) {
-                        trLang(
-                            lang,
-                            "Connection was interrupted while contacting AI Doctor. Please wait a moment and try again.",
-                            "AI ડૉક્ટર સાથે સંપર્ક દરમિયાન નેટવર્ક અટક્યું. કૃપા કરીને એક ક્ષણ પછી ફરી પ્રયાસ કરો.",
-                            "AI डॉक्टर से संपर्क करते समय नेटवर्क बाधित हुआ। कृपया एक पल बाद पुनः प्रयास करें।"
-                        )
-                    } else {
-                        trLang(
-                            lang,
-                            "AI Doctor could not respond right now (${com.example.data.firebase.FirebaseAiEngine.formatReadableError(err).take(90)}). Please try again.",
-                            "હાલમાં AI ડૉક્ટર જવાબ આપી શક્યા નથી (${com.example.data.firebase.FirebaseAiEngine.formatReadableError(err).take(90)}). કૃપા કરીને ફરી પ્રયાસ કરો.",
-                            "अभी AI डॉक्टर उत्तर नहीं दे सके (${com.example.data.firebase.FirebaseAiEngine.formatReadableError(err).take(90)})। कृपया पुनः प्रयास करें।"
-                        )
-                    }
+                    _retryableVideoTurn.value = effectivePatientPrompt to cameraFrameBase64
+                    val (_, errMsg) = buildFriendlyAiFailureText(lang, err)
                     val errTurn = VideoCallTurn(speaker = "AI", text = errMsg)
                     _videoCallTurns.value = _videoCallTurns.value + errTurn
                     if (_autoSpeakEnabled.value) {
@@ -2932,14 +3094,11 @@ class MediAssistViewModel(application: Application) : AndroidViewModel(applicati
                 throw c
             } catch (t: Throwable) {
                 android.util.Log.e("MediAssistVM", "Video call turn failed unexpectedly", t)
+                _retryableVideoTurn.value = effectivePatientPrompt to cameraFrameBase64
+                val (_, errMsg) = buildFriendlyAiFailureText(lang, t)
                 val errTurn = VideoCallTurn(
                     speaker = "AI",
-                    text = trLang(
-                        lang,
-                        "Unable to process video consultation turn right now. Please try again.",
-                        "હાલમાં વિડિયો કન્સલ્ટેશન જવાબ મેળવી શકાયો નથી. ફરી પ્રયાસ કરો.",
-                        "अभी वीडियो परामर्श का उत्तर प्राप्त नहीं हो सका। कृपया पुनः प्रयास करें।"
-                    )
+                    text = errMsg
                 )
                 _videoCallTurns.value = _videoCallTurns.value + errTurn
             } finally {

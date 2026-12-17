@@ -230,4 +230,6 @@
     <string name="startup_permissions_dialog_title">हेल्थ केयर AI में स्वागत है</string>
     <string name="startup_permissions_dialog_desc">नजदीकी अस्पताल की दूरी, स्टेप काउंटिंग, रिपोर्ट स्कैनिंग, वॉयस इनपुट और समय पर दवा रिमाइंडर के लिए कृपया आवश्यक अनुमतियां दें।</string>
     <string name="btn_grant_all_permissions">सभी अनुमतियां दें</string>
+    <string name="widget_health_summary_label">Health Care AI दैनिक सारांश</string>
+    <string name="widget_health_summary_desc">लाइव हेल्थ स्कोर, दैनिक कदम, पानी, दवा स्ट्रीक और 1-टैप SOS व AI डॉक्टर।</string>
 </resources>

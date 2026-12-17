@@ -11,6 +11,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:baselineAligned="false"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -26,7 +27,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Health Care AI Ultra"
+                android:text="@string/widget_default_title"
                 android:textColor="#FFFFFF"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -37,7 +38,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Strong • 0d Streak"
+                android:text="@string/widget_default_tier"
                 android:textColor="#CCF3F7"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -57,7 +58,7 @@
                 android:id="@+id/widget_score_value"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="78"
+                android:text="@string/widget_default_score"
                 android:textColor="#FFFFFF"
                 android:textSize="18sp"
                 android:textStyle="bold" />
@@ -65,9 +66,9 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="/100"
+                android:text="@string/widget_score_suffix"
                 android:textColor="#CCF3F7"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -76,6 +77,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
+        android:baselineAligned="false"
         android:orientation="horizontal">
 
         <LinearLayout
@@ -90,9 +92,9 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="STEPS"
+                android:text="@string/widget_steps_label"
                 android:textColor="#9EEFFD"
-                android:textSize="9sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -101,7 +103,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="0 / 8000"
+                android:text="@string/widget_steps_default"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -118,9 +120,9 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="WATER"
+                android:text="@string/widget_water_label"
                 android:textColor="#9EEFFD"
-                android:textSize="9sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -129,7 +131,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="0 / 2500 ml"
+                android:text="@string/widget_water_default"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -144,7 +146,7 @@
         android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Rx: No dose due"
+        android:text="@string/widget_med_default"
         android:textColor="#E2F8FB"
         android:textSize="11sp" />
 
@@ -163,7 +165,7 @@
             android:layout_weight="1"
             android:background="@drawable/widget_sos_btn_bg"
             android:gravity="center"
-            android:text="SOS • Medical ID"
+            android:text="@string/widget_sos_btn"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -175,7 +177,7 @@
             android:layout_weight="1"
             android:background="@drawable/widget_ai_btn_bg"
             android:gravity="center"
-            android:text="Ask AI Doctor"
+            android:text="@string/widget_ai_btn"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />
